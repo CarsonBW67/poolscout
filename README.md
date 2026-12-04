@@ -1,0 +1,141 @@
+# PoolScout
+
+PoolScout is a Solana new-pool risk scout + token due-diligence agent, built
+on top of the CoinGecko API's onchain data (network: `solana`).
+It has two views:
+- **Scout** — pulls new and trending Solana pools from CoinGecko, scores
+each one against a transparent set of risk rules, and shows a daily brief:
+which pools look worth a look, which are speculative, and which should be
+avoided — with the exact reasons for every score.
+- **Diligence** — paste any Solana token address and get a one-page memo:
+price, market cap, FDV, liquidity, pool age, 24h volume, and whatever
+security/metadata CoinGecko's onchain API exposes for that token. Every
+figure is shown next to the exact endpoint it came from.
+Every number on screen is either a live CoinGecko API response or, when no
+live data is available, built-in **SAMPLE** data clearly labelled with a
+banner: "SAMPLE DATA — add a CoinGecko API key for live data".
+Built for the Superteam Earn **"Long Tail: AI Agents with CoinGecko Data"**
+hackathon. Project build started 1 Dec 2026.
+
+## Setup
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env
+# edit .env if you have a CoinGecko API key, otherwise leave it as-is
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Then open `http://localhost:8000` in a browser.
+
+### Docker
+
+```bash
+docker build -t poolscout .
+docker run --rm -p 8000:8000 --env-file .env poolscout
+```
+
+## Configuration
+
+PoolScout is configured entirely through environment variables — no key is
+ever hardcoded or committed:
+
+| Variable | Meaning |
+|----------|---------|
+| `COINGECKO_API_KEY` | Your CoinGecko API key. Leave empty to run in sample mode. |
+| `COINGECKO_API_PLAN` | `pro` for an Analyst/Pro key, `demo` for a Demo key or no key. |
+| `PORT` | Port uvicorn listens on (default `8000`). |
+
+Base URL / header selection:
+- `COINGECKO_API_KEY` set **and** `COINGECKO_API_PLAN=pro`
+  → `https://pro-api.coingecko.com/api/v3` with header `x-cg-pro-api-key`
+- `COINGECKO_API_KEY` set, any other plan (`demo`)
+  → `https://api.coingecko.com/api/v3` with header `x-cg-demo-api-key`
+- No `COINGECKO_API_KEY`
+  → `https://api.coingecko.com/api/v3`, no auth header (public access)
+
+If a live call fails for any reason (no key, invalid key, rate limit,
+network error, unexpected response shape), PoolScout automatically falls
+back to realistic, clearly-labelled **SAMPLE MODE** data rather than
+crashing or showing a blank page.
+
+## How the CoinGecko API is used
+
+All endpoint paths live in one config block at the top of
+`app/coingecko.py` so they're easy to audit or fix against
+docs.coingecko.com. PoolScout calls these onchain endpoints, always on the
+`solana` network:
+
+| Endpoint | Drives |
+|----------|--------|
+| `GET /onchain/networks/solana/new_pools` | The Scout tab's "new pools" feed |
+| `GET /onchain/networks/solana/trending_pools` | The Scout tab's "trending pools" feed (merged with new pools) |
+| `GET /onchain/networks/solana/tokens/{address}/info` | Diligence memo: name, symbol, description, websites, GT score |
+| `GET /onchain/networks/solana/tokens/{address}` | Diligence memo: price, market cap, FDV, liquidity, 24h volume |
+| `GET /onchain/networks/solana/tokens/{address}/pools` | Diligence memo: pool age, pools found for the token |
+
+CoinGecko's onchain endpoints return a JSON:API-style `{data, included}`
+shape. PoolScout parses this defensively throughout — if an attribute is
+missing, the UI shows `n/a` instead of crashing.
+
+## How Solana is used
+
+PoolScout is Solana-only: every CoinGecko onchain call is pinned to
+`network = "solana"` in `app/coingecko.py`. The Scout tab surfaces pools on
+Solana DEXs (new and trending), and the Diligence tab accepts a
+user-supplied **Solana token address** (an SPL token mint address) and
+looks up its price, liquidity, pools and metadata via CoinGecko's Solana
+onchain data — PoolScout never talks to the Solana RPC directly; all
+on-chain visibility comes through CoinGecko.
+
+## Risk rules
+
+Shown next to every pool in the Scout tab, and implemented in
+`app/scoring.py`. Score starts at 100:
+
+| Condition | Deduction |
+|-----------|-----------|
+| Liquidity < $10,000 | -40 |
+| $10,000 ≤ Liquidity < $50,000 | -20 |
+| Pool age < 1 hour (brand new) | -15 |
+| 1 hour ≤ Pool age < 24 hours | -5 |
+| 24h volume / liquidity ratio > 20 (wash-trade smell) | -15 |
+| 24h volume / liquidity ratio < 0.05 (dead pool) | -10 |
+| 24h buys = 0 or 24h sells = 0 (one-sided trading) | -10 |
+| Reserve (liquidity) data missing | -10 |
+| Price data missing | -10 |
+
+Score is clamped to 0–100. Verdicts:
+- **70+** → "Worth a look"
+- **40–69** → "Speculative"
+- **below 40** → "Avoid"
+
+## API endpoints
+
+- `GET /` — the single-page app (Scout / Diligence tabs)
+- `GET /api/scout` — `{mode: "live"|"sample", pools: [...]}`
+- `GET /api/diligence/{token_address}` — `{mode, token_address, memo}` where
+every memo field is `{value, source}`, or a clear error JSON if the token
+can't be resolved
+- `GET /healthz` — `{"ok": true}`
+
+## Screenshots
+
+_Add 2-4 screenshots here before submitting:_
+1. `screenshots/scout-live.png` — Scout tab with live or sample pools
+2. `screenshots/scout-reasons.png` — a pool's risk reasons expanded
+3. `screenshots/diligence-memo.png` — a Diligence memo with sources shown
+4. `screenshots/sample-banner.png` — the SAMPLE DATA banner
+
+## Project layout
+
+```
+app/main.py        FastAPI app, routes, and the embedded frontend
+app/coingecko.py   CoinGecko API client, endpoint config, sample data, fallback logic
+app/scoring.py     Transparent risk scoring rules
+requirements.txt
+Dockerfile
+.env.example
+README.md
+.gitignore
+```
