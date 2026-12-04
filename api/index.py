@@ -20,6 +20,7 @@ class _StripApiIndexPrefix:
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
+            print("[debug] before path=%r root_path=%r raw_path=%r headers=%r" % (scope.get("path"), scope.get("root_path"), scope.get("raw_path"), scope.get("headers")), flush=True)
             path = scope.get("path", "")
             if path == "/api/index.py":
                 scope["path"] = "/"
@@ -27,6 +28,7 @@ class _StripApiIndexPrefix:
                 scope["path"] = path[len("/api/index.py"):]
             scope["raw_path"] = scope["path"].encode()
             scope["root_path"] = ""
+            print("[debug] after path=%r" % (scope.get("path"),), flush=True)
         await self.app(scope, receive, send)
 
 
