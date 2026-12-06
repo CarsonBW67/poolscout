@@ -709,6 +709,43 @@ input[type="text"] { width: 100%; }
   transform: skewX(-18deg); transition: left 0.9s var(--ease); pointer-events: none;
 }
 .memo-card:hover::after, .stat-card:hover::after, .trends-liquidity-card:hover::after { left: 130%; }
+
+/* ---------- scoring criteria + liquid glass ---------- */
+.criteria-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; border-radius: 12px; padding: 10px 14px; margin: 12px 0 14px; font-size: 13px; }
+.criteria-bar .criteria-title { font-weight: 800; }
+.criteria-bar label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; font-weight: 600; }
+.criteria-bar input[type="checkbox"] { accent-color: var(--red); width: 16px; height: 16px; cursor: pointer; }
+.criteria-note { font-size: 11.5px; }
+.bd-row.bd-off { opacity: 0.38; }
+.bd-chip.bd-off { background: var(--panel-2); color: var(--muted); }
+body::before {
+  background:
+    radial-gradient(circle at 18% 12%, rgba(217,58,48,0.13), transparent 45%),
+    radial-gradient(circle at 82% 88%, rgba(232,178,61,0.15), transparent 45%),
+    radial-gradient(circle at 60% 40%, rgba(31,143,138,0.09), transparent 55%),
+    radial-gradient(circle at 88% 8%, rgba(47,111,176,0.09), transparent 40%);
+}
+.table-wrap, .memo-card, .stat-card, .trends-liquidity-card, .hero-stat, .trends-tooltip, .criteria-bar {
+  background: linear-gradient(135deg, rgba(255,255,255,0.62), rgba(255,255,255,0.38));
+  -webkit-backdrop-filter: blur(18px) saturate(1.7);
+  backdrop-filter: blur(18px) saturate(1.7);
+  border: 1px solid rgba(255,255,255,0.65);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.85), inset 0 -1px 0 rgba(255,255,255,0.25), 0 12px 32px rgba(20,16,8,0.10);
+}
+nav.tabs button, .filter-group button, .action-pill {
+  background: rgba(255,255,255,0.45);
+  -webkit-backdrop-filter: blur(12px) saturate(1.6);
+  backdrop-filter: blur(12px) saturate(1.6);
+  border: 1px solid rgba(255,255,255,0.6);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.8), 0 4px 14px rgba(20,16,8,0.06);
+}
+input[type="text"], select.trends-select {
+  background: rgba(255,255,255,0.5);
+  -webkit-backdrop-filter: blur(12px) saturate(1.6);
+  backdrop-filter: blur(12px) saturate(1.6);
+  border: 1px solid rgba(255,255,255,0.6);
+}
+thead th { background: rgba(255,255,255,0.35); }
 </style>
 </head>
 <body>
@@ -755,6 +792,15 @@ input[type="text"] { width: 100%; }
 <button data-filter="speculative" onclick="setVerdictFilter('speculative', this)">Speculative</button>
 <button data-filter="avoid" onclick="setVerdictFilter('avoid', this)">Avoid</button>
 </div>
+</div>
+<div class="criteria-bar" id="criteria-bar">
+<span class="criteria-title">Scoring criteria</span>
+<label><input type="checkbox" data-crit="liquidity" checked onchange="toggleCriterion(this)"> Liquidity</label>
+<label><input type="checkbox" data-crit="age" checked onchange="toggleCriterion(this)"> Age</label>
+<label><input type="checkbox" data-crit="volume" checked onchange="toggleCriterion(this)"> Volume</label>
+<label><input type="checkbox" data-crit="activity" checked onchange="toggleCriterion(this)"> Activity</label>
+<label><input type="checkbox" data-crit="data" checked onchange="toggleCriterion(this)"> Data</label>
+<span class="muted criteria-note">Untick a factor to exclude it from the score — default is all on, the current criteria.</span>
 </div>
 <div class="table-wrap reveal">
 <table>
@@ -965,7 +1011,7 @@ if (btnEl) btnEl.classList.add('active');
 renderScoutTable();
 }
 function getSortValue(pool, field) {
-if (field === 'score') return Number(pool.score) || 0;
+if (field === 'score') return rescore(pool).score;
 if (field === 'liquidity') return Number(pool.liquidity_usd) || 0;
 if (field === 'age') return Number(pool.age_hours) || 0;
 if (field === 'volume') return Number(pool.volume_24h_usd) || 0;
@@ -1033,6 +1079,22 @@ html += '<div class="memo-card skeleton-card"><div class="skeleton-bar w60"></di
 html += '</div>';
 return html;
 }
+let scoringCriteria = { liquidity: true, age: true, volume: true, activity: true, data: true };
+function rescore(pool) {
+  const bd = pool.breakdown || {};
+  let score = 100;
+  BREAKDOWN_LABELS.forEach(([k]) => { if (scoringCriteria[k]) score += (bd[k] || 0); });
+  score = Math.max(0, Math.min(100, score));
+  const verdict = score >= 70 ? 'Worth a look' : (score >= 40 ? 'Speculative' : 'Avoid');
+  const cats = pool.reason_categories || [];
+  let reasons = (pool.reasons || []).filter((r, i) => { const c = cats[i]; return !c || c === 'all' || scoringCriteria[c]; });
+  if (reasons.length === 0) reasons = ['No risk signals triggered'];
+  return { score, verdict, reasons };
+}
+function toggleCriterion(cb) {
+  scoringCriteria[cb.dataset.crit] = cb.checked;
+  renderScoutTable();
+}
 function renderScoutTable() {
 const body = document.getElementById('scout-body');
 body.innerHTML = '';
@@ -1040,7 +1102,7 @@ if (scoutData.length === 0) {
 body.innerHTML = '<tr class="empty-row"><td colspan="8" class="empty-state"><span class="big-icon">🔍</span>No pools returned right now — try refreshing in a moment.</td></tr>';
 return;
 }
-let rows = scoutData.filter(p => verdictMatchesFilter(p.verdict));
+let rows = scoutData.filter(p => verdictMatchesFilter(rescore(p).verdict));
 if (scoutSort.field) {
 rows = rows.slice().sort((a, b) => (getSortValue(a, scoutSort.field) - getSortValue(b, scoutSort.field)) * scoutSort.dir);
 }
@@ -1050,12 +1112,13 @@ return;
 }
 rows.forEach(pool => {
 const tr = document.createElement('tr');
+const rs = rescore(pool);
 const txns = pool.txns_24h || {};
 tr.innerHTML = `
 <td data-label="Pool"><strong class="pool-name-link" onclick="openTokenDetailFromScout('${pool.address}')">${pool.name}</strong><div class="addr-row"><span class="addr-text">${pool.address}</span><button class="copy-btn" type="button" data-copy="${pool.address}" onclick="copyAddress(this); event.stopPropagation();" title="Copy address">⧉</button></div><div class="pool-actions"><button class="action-pill" type="button" onclick="openTokenDetailFromScout('${pool.address}')">Diligence</button><button class="action-pill trends-pill" type="button" onclick="addToTrends('${pool.address}'); event.stopPropagation();">+ Trends</button></div></td>
-<td data-label="Score"><span class="score">${fmtScore(pool.score)}</span>${breakdownChips(pool)}</td>
-<td data-label="Verdict"><span class="verdict ${verdictClass(pool.verdict)}">${pool.verdict}</span>
-<ul class="reasons">${pool.reasons.map(r => '<li>' + r + '</li>').join('')}</ul>
+<td data-label="Score"><span class="score">${fmtScore(rs.score)}</span>${breakdownChips(pool)}</td>
+<td data-label="Verdict"><span class="verdict ${verdictClass(rs.verdict)}">${rs.verdict}</span>
+<ul class="reasons">${rs.reasons.map(r => '<li>' + r + '</li>').join('')}</ul>
 </td>
 <td data-label="Liquidity">${fmtUsd(pool.liquidity_usd)}</td>
 <td data-label="Age">${fmtHours(pool.age_hours)}</td>
@@ -1699,15 +1762,17 @@ const DETAIL_STAT_FIELDS = [
 const BREAKDOWN_LABELS = [['liquidity', 'Liquidity'], ['age', 'Age'], ['volume', 'Volume'], ['activity', 'Activity'], ['data', 'Data']];
 function breakdownChips(pool) {
   const bd = pool.breakdown || {};
-  const chips = BREAKDOWN_LABELS.filter(([k]) => (bd[k] || 0) < 0).map(([k, label]) => '<span class="bd-chip">' + label + ' ' + bd[k] + '</span>').join('');
-  return '<div class="breakdown-chips">' + (chips || '<span class="bd-chip bd-ok">All factors clear</span>') + '</div>';
+  const chips = BREAKDOWN_LABELS.filter(([k]) => scoringCriteria[k] && (bd[k] || 0) < 0).map(([k, label]) => '<span class="bd-chip">' + label + ' ' + bd[k] + '</span>').join('');
+  const offWithDed = BREAKDOWN_LABELS.some(([k]) => !scoringCriteria[k] && (bd[k] || 0) < 0);
+  const fallback = offWithDed ? '<span class="bd-chip bd-off">Some criteria off</span>' : '<span class="bd-chip bd-ok">All factors clear</span>';
+  return '<div class="breakdown-chips">' + (chips || fallback) + '</div>';
 }
 function breakdownBars(pool) {
   const bd = pool.breakdown || {};
   const rows = BREAKDOWN_LABELS.map(([k, label]) => {
     const v = bd[k] || 0;
     const pct = Math.min(100, Math.abs(v) / 40 * 100);
-    return '<div class="bd-row' + (v === 0 ? ' bd-zero' : '') + '"><span class="bd-label">' + label + '</span><span class="bd-track"><span class="bd-fill" style="display:block;width:' + pct + '%"></span></span><span class="bd-val">' + v + '</span></div>';
+    return '<div class="bd-row' + (v === 0 ? ' bd-zero' : '') + (scoringCriteria[k] ? '' : ' bd-off') + '"><span class="bd-label">' + label + '</span><span class="bd-track"><span class="bd-fill" style="display:block;width:' + pct + '%"></span></span><span class="bd-val">' + v + '</span></div>';
   }).join('');
   return '<div class="bd-list">' + rows + '</div>';
 }
@@ -1870,11 +1935,12 @@ function renderDetailScoutRisk(tokenAddress) {
     return;
   }
   const pool = matches.slice().sort((a, b) => (Number(b.liquidity_usd) || 0) - (Number(a.liquidity_usd) || 0))[0];
+  const rs = rescore(pool);
   card.style.display = '';
   card.innerHTML = `
 <div class="label">Scout risk</div>
-<div class="score-row"><span class="score">${fmtScore(pool.score)}</span><span class="verdict ${verdictClass(pool.verdict)}">${pool.verdict}</span></div>
-<ul class="reasons">${pool.reasons.map(r => '<li>' + r + '</li>').join('')}</ul>
+<div class="score-row"><span class="score">${fmtScore(rs.score)}</span><span class="verdict ${verdictClass(rs.verdict)}">${rs.verdict}</span></div>
+<ul class="reasons">${rs.reasons.map(r => '<li>' + r + '</li>').join('')}</ul>
 ${breakdownBars(pool)}
 <div class="muted" style="margin-top:6px;">From Scout pool: ${pool.name}</div>
 `;
