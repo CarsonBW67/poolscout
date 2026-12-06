@@ -37,6 +37,7 @@ def score_pool(pool: dict) -> dict:
     """Return a new dict: the input pool plus score, verdict, and reasons."""
     score = 100
     reasons: list[str] = []
+    breakdown = {"liquidity": 0, "age": 0, "volume": 0, "activity": 0, "data": 0}
     liquidity: Optional[float] = pool.get("liquidity_usd")
     age_hours: Optional[float] = pool.get("age_hours")
     volume_24h: Optional[float] = pool.get("volume_24h_usd")
@@ -47,41 +48,50 @@ def score_pool(pool: dict) -> dict:
     # --- Liquidity ---
     if liquidity is None:
         score -= 10
+        breakdown["liquidity"] -= 10
         reasons.append("Reserve (liquidity) data missing (-10)")
     elif liquidity < LIQUIDITY_VERY_LOW_USD:
         score -= 40
+        breakdown["liquidity"] -= 40
         reasons.append(f"Liquidity below ${LIQUIDITY_VERY_LOW_USD:,} (-40)")
     elif liquidity < LIQUIDITY_LOW_USD:
         score -= 20
+        breakdown["liquidity"] -= 20
         reasons.append(f"Liquidity below ${LIQUIDITY_LOW_USD:,} (-20)")
     # --- Pool age ---
     if age_hours is None:
         reasons.append("Pool age unknown (no deduction)")
     elif age_hours < AGE_BRAND_NEW_HOURS:
         score -= 15
+        breakdown["age"] -= 15
         reasons.append("Pool is brand new, under 1 hour old (-15)")
     elif age_hours < AGE_YOUNG_HOURS:
         score -= 5
+        breakdown["age"] -= 5
         reasons.append("Pool is under 24 hours old (-5)")
     # --- 24h volume / liquidity ratio ---
     if volume_24h is not None and liquidity:
         ratio = volume_24h / liquidity
         if ratio > VOLUME_LIQUIDITY_WASH_RATIO:
             score -= 15
+            breakdown["volume"] -= 15
             reasons.append(f"24h volume/liquidity ratio {ratio:.1f}x looks like wash trading (-15)")
         elif ratio < VOLUME_LIQUIDITY_DEAD_RATIO:
             score -= 10
+            breakdown["volume"] -= 10
             reasons.append(f"24h volume/liquidity ratio {ratio:.3f}x suggests a dead pool (-10)")
     # --- Buy/sell extremes ---
     if buys is not None and sells is not None:
         if sells == 0 or buys == 0:
             score -= 10
+            breakdown["activity"] -= 10
             reasons.append("24h buys or sells are zero, one-sided trading (-10)")
     else:
         reasons.append("Transaction counts unavailable (no deduction)")
     # --- Missing price data ---
     if price is None:
         score -= 10
+        breakdown["data"] -= 10
         reasons.append("Price data missing (-10)")
     score = max(0, min(100, score))
     if score >= WORTH_A_LOOK_THRESHOLD:
@@ -96,4 +106,5 @@ def score_pool(pool: dict) -> dict:
     result["score"] = score
     result["verdict"] = verdict
     result["reasons"] = reasons
+    result["breakdown"] = breakdown
     return result
