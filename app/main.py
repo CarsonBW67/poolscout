@@ -27,7 +27,7 @@ from app.scoring import score_pool
 app = FastAPI(title="PoolScout")
 
 # ---------------------------------------------------------------------------
-# Frontend — single-page app, dark UI, three tabs (Scout / Diligence / Trends).
+# Frontend — single-page app, light UI, three tabs (Scout / Diligence / Trends).
 # ---------------------------------------------------------------------------
 INDEX_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -40,20 +40,32 @@ INDEX_HTML = """<!DOCTYPE html>
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root {
---bg: #111113;
---panel: #19191c;
---panel-2: #202024;
---border: #2d2d32;
---text: #ecebee;
---muted: #94939c;
+--bg: #f6f5f1;
+--panel: #ffffff;
+--panel-2: #f1efe7;
+--border: #e4e0d4;
+--text: #1c1b18;
+--muted: #6b6a62;
 --red: #e8463f;
---red-dim: rgba(232,70,63,0.14);
+--red-ink: #c23128;
+--red-dim: rgba(217,58,48,0.08);
 --gold: #e8b23d;
---gold-dim: rgba(232,178,61,0.14);
---worth: #4ad9a8;
---spec: #f0b429;
---avoid: #ff5c5c;
---shadow: 0 2px 10px rgba(0,0,0,0.45);
+--gold-ink: #93650f;
+--gold-dim: rgba(232,178,61,0.18);
+--worth: #0f9d68;
+--worth-dim: rgba(15,157,104,0.12);
+--spec: #9a6b08;
+--spec-dim: rgba(232,178,61,0.20);
+--avoid: #c62828;
+--avoid-dim: rgba(198,40,40,0.10);
+--shadow: 0 2px 10px rgba(30,25,10,0.08);
+--glow-red: 0 0 0 1px rgba(217,58,48,0.32), 0 10px 26px rgba(217,58,48,0.14);
+--glow-gold: 0 0 0 1px rgba(232,178,61,0.45), 0 10px 26px rgba(232,178,61,0.16);
+--ease: cubic-bezier(0.22, 1, 0.36, 1);
+--chart-grid: #e7e3d6;
+--chart-zero: #c9c4b2;
+--chart-muted: #726f63;
+--chart-crosshair: #b7b19f;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; width: 100%; overflow-x: hidden; }
@@ -61,16 +73,43 @@ body {
 font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 background: var(--bg);
 color: var(--text);
+position: relative;
+}
+body::before {
+content: '';
+position: fixed;
+inset: 0;
+z-index: -2;
+pointer-events: none;
+background:
+radial-gradient(circle at 18% 12%, rgba(217,58,48,0.07), transparent 45%),
+radial-gradient(circle at 82% 88%, rgba(232,178,61,0.08), transparent 45%),
+radial-gradient(circle at 60% 40%, rgba(217,58,48,0.04), transparent 55%);
+background-size: 180% 180%;
+animation: bgDrift 26s ease-in-out infinite alternate;
+}
+body::after {
+content: '';
+position: fixed;
+inset: 0;
+z-index: -1;
+pointer-events: none;
+opacity: 0.025;
+mix-blend-mode: multiply;
+background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/></filter><rect width='120' height='120' filter='url(%23n)' opacity='0.55'/></svg>");
+}
+@keyframes bgDrift {
+0% { transform: scale(1) translate(0, 0); }
+100% { transform: scale(1.15) translate(-2%, -2%); }
 }
 .page { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
-a { color: var(--gold); }
-
+a { color: var(--gold-ink); }
 /* ---------- hero ---------- */
 .hero {
 border-bottom: 1px solid var(--border);
-background: radial-gradient(circle at 15% 0%, rgba(232,70,63,0.08), transparent 55%),
-            radial-gradient(circle at 85% 10%, rgba(232,178,61,0.07), transparent 55%),
-            var(--bg);
+background: radial-gradient(circle at 15% 0%, rgba(217,58,48,0.06), transparent 55%),
+radial-gradient(circle at 85% 10%, rgba(232,178,61,0.08), transparent 55%),
+var(--bg);
 }
 .hero-inner {
 max-width: 1180px;
@@ -105,7 +144,10 @@ z-index: 0;
 pointer-events: none;
 }
 .word-pool, .word-scout { position: relative; z-index: 1; }
-.word-scout { color: var(--gold); }
+.word-scout { color: var(--gold-ink); }
+svg.scribble-circle path, svg.underline-stroke path {
+transition: stroke-dashoffset 1.3s var(--ease);
+}
 svg.underline-stroke {
 display: block;
 width: 100%;
@@ -118,6 +160,30 @@ margin: 10px 0 0;
 color: var(--muted);
 font-size: 15px;
 max-width: 480px;
+}
+.hero-stats { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+.hero-stat {
+background: var(--panel);
+border: 1px solid var(--border);
+border-radius: 10px;
+padding: 10px 16px;
+min-width: 108px;
+box-shadow: var(--shadow);
+transition: transform 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+.hero-stat:hover { transform: translateY(-2px); box-shadow: var(--glow-gold); }
+.hero-stat .hero-stat-num {
+font-family: 'Anton', sans-serif;
+font-size: 22px;
+color: var(--gold-ink);
+line-height: 1;
+}
+.hero-stat .hero-stat-label {
+font-size: 10.5px;
+color: var(--muted);
+text-transform: uppercase;
+letter-spacing: 0.04em;
+margin-top: 4px;
 }
 .attribution {
 font-size: 12px;
@@ -132,7 +198,7 @@ background: var(--panel);
 #sample-banner {
 display: none;
 background: var(--gold-dim);
-color: var(--gold);
+color: var(--gold-ink);
 border-bottom: 1px solid var(--border);
 padding: 10px 24px;
 font-size: 13px;
@@ -140,7 +206,6 @@ font-weight: 700;
 text-align: center;
 letter-spacing: 0.02em;
 }
-
 /* ---------- tabs ---------- */
 nav.tabs {
 display: flex;
@@ -163,14 +228,16 @@ transition: all 0.15s ease;
 nav.tabs button:hover { color: var(--text); }
 nav.tabs button.active {
 background: var(--red);
-color: #1a0605;
+color: #fff8f6;
 border-color: var(--red);
 }
-
 main { padding: 24px 24px 72px; }
-.tab-content { display: none; }
-.tab-content.active { display: block; }
-
+.tab-content { display: none; opacity: 0; }
+.tab-content.active { display: block; animation: tabIn 0.38s var(--ease); }
+@keyframes tabIn {
+from { opacity: 0; transform: translateY(6px); }
+to { opacity: 1; transform: translateY(0); }
+}
 /* ---------- toolbar ---------- */
 .toolbar {
 display: flex;
@@ -181,16 +248,16 @@ flex-wrap: wrap;
 }
 button.primary {
 background: var(--red);
-color: #220805;
+color: #fff8f6;
 border: none;
 padding: 11px 18px;
 border-radius: 8px;
 font-weight: 700;
 cursor: pointer;
 box-shadow: var(--shadow);
-transition: transform 0.15s ease, opacity 0.15s ease;
+transition: transform 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
 }
-button.primary:hover { opacity: 0.92; transform: translateY(-1px); }
+button.primary:hover { opacity: 0.92; transform: translateY(-1px); box-shadow: var(--glow-red); }
 input[type="text"] {
 background: var(--panel);
 border: 1px solid var(--border);
@@ -203,7 +270,6 @@ font-size: 14px;
 }
 input[type="text"]:focus { outline: 2px solid var(--gold); outline-offset: 1px; }
 .muted { color: var(--muted); font-size: 13px; }
-
 .filter-group { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
 .filter-group button {
 background: var(--panel);
@@ -219,10 +285,9 @@ transition: all 0.15s ease;
 .filter-group button:hover { color: var(--text); }
 .filter-group button.active {
 background: var(--gold-dim);
-color: var(--gold);
+color: var(--gold-ink);
 border-color: var(--gold);
 }
-
 /* ---------- table ---------- */
 .table-wrap {
 background: var(--panel);
@@ -250,7 +315,9 @@ background: var(--panel-2);
 th.sortable { cursor: pointer; user-select: none; }
 th.sortable:hover { color: var(--text); }
 th .sort-icon { display: inline-block; width: 10px; color: var(--gold); font-size: 10px; }
-tbody tr:hover td { background: rgba(255,255,255,0.02); }
+.table-wrap tbody tr { transition: transform 0.15s var(--ease); }
+tbody tr:hover td { background: rgba(20,16,8,0.025); }
+.table-wrap tbody tr:hover { transform: translateY(-1px); }
 tr:last-child td { border-bottom: none; }
 .verdict {
 display: inline-block;
@@ -259,12 +326,11 @@ border-radius: 999px;
 font-weight: 700;
 font-size: 12px;
 }
-.verdict.worth { background: rgba(74,217,168,0.15); color: var(--worth); }
-.verdict.speculative { background: rgba(240,180,41,0.15); color: var(--spec); }
-.verdict.avoid { background: rgba(255,92,92,0.15); color: var(--avoid); }
+.verdict.worth { background: var(--worth-dim); color: var(--worth); }
+.verdict.speculative { background: var(--spec-dim); color: var(--spec); }
+.verdict.avoid { background: var(--avoid-dim); color: var(--avoid); }
 .reasons { margin: 6px 0 0; padding-left: 16px; color: var(--muted); font-size: 12px; }
 .score { font-size: 17px; font-weight: 800; font-family: 'Inter', sans-serif; }
-
 .addr-row { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
 .addr-text {
 color: var(--muted);
@@ -284,10 +350,9 @@ line-height: 1.6;
 flex-shrink: 0;
 transition: all 0.15s ease;
 }
-.copy-btn:hover { color: var(--gold); border-color: var(--gold); }
+.copy-btn:hover { color: var(--gold-ink); border-color: var(--gold); }
 .copy-btn.copied { color: var(--worth); border-color: var(--worth); }
 .copy-btn.inline { margin-left: 6px; vertical-align: middle; }
-
 .empty-state, .error-row {
 text-align: center;
 color: var(--muted);
@@ -295,12 +360,11 @@ padding: 40px 20px !important;
 font-size: 14px;
 }
 .empty-state .big-icon { font-size: 28px; display: block; margin-bottom: 10px; }
-
 /* ---------- skeleton loading ---------- */
 .skeleton-bar {
 height: 13px;
 border-radius: 4px;
-background: linear-gradient(90deg, var(--panel-2) 25%, #2a2a30 37%, var(--panel-2) 63%);
+background: linear-gradient(90deg, var(--panel-2) 25%, #e4e0d2 37%, var(--panel-2) 63%);
 background-size: 400% 100%;
 animation: shimmer 1.4s ease infinite;
 width: 80%;
@@ -309,7 +373,6 @@ width: 80%;
 .skeleton-card .skeleton-bar.w60 { width: 60%; height: 10px; }
 .skeleton-card .skeleton-bar.w90 { width: 90%; height: 16px; }
 .skeleton-card .skeleton-bar.w40 { width: 40%; height: 10px; }
-
 /* ---------- diligence ---------- */
 .diligence-address-row {
 display: flex;
@@ -349,6 +412,12 @@ border-radius: 10px;
 padding: 16px;
 box-shadow: var(--shadow);
 min-width: 0;
+transition: transform 0.2s var(--ease), box-shadow 0.2s var(--ease), border-color 0.2s var(--ease);
+}
+.memo-card:hover {
+transform: translateY(-3px);
+box-shadow: var(--glow-red);
+border-color: rgba(217,58,48,0.35);
 }
 .memo-card .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
 .memo-card .value { font-size: 18px; font-weight: 700; margin: 8px 0; overflow-wrap: anywhere; }
@@ -401,6 +470,12 @@ border-radius: 10px;
 padding: 12px 14px;
 box-shadow: var(--shadow);
 min-width: 170px;
+transition: transform 0.2s var(--ease), box-shadow 0.2s var(--ease), border-color 0.2s var(--ease);
+}
+.trends-liquidity-card:hover {
+transform: translateY(-3px);
+box-shadow: var(--glow-gold);
+border-color: rgba(232,178,61,0.45);
 }
 .trends-liquidity-card .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
 .trends-liquidity-card .value { font-size: 15px; font-weight: 700; margin: 6px 0 4px; }
@@ -417,7 +492,59 @@ margin: 10px 2px 18px;
 .trends-table-card { margin-bottom: 18px; }
 #trends-insights .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
 #trends-insights-list { margin: 10px 0 0; padding-left: 18px; color: var(--text); font-size: 13px; line-height: 1.7; }
-
+.reveal {
+opacity: 0;
+transform: translateY(16px);
+transition: opacity 0.6s var(--ease), transform 0.6s var(--ease);
+}
+.reveal.is-visible { opacity: 1; transform: translateY(0); }
+.pool-actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.action-pill {
+background: var(--panel-2);
+border: 1px solid var(--border);
+color: var(--muted);
+border-radius: 999px;
+padding: 3px 10px;
+font-size: 11px;
+font-weight: 600;
+cursor: pointer;
+transition: all 0.15s ease;
+}
+.action-pill:hover { color: var(--gold-ink); border-color: var(--gold); }
+.action-pill.trends-pill:hover { color: var(--red-ink); border-color: var(--red); }
+.pool-name-link { cursor: pointer; }
+.pool-name-link:hover { color: var(--gold-ink); text-decoration: underline; }
+.trends-chart-wrap { position: relative; }
+.trends-chart-wrap svg { display: block; cursor: crosshair; }
+.trends-tooltip {
+position: absolute;
+pointer-events: none;
+background: var(--panel);
+border: 1px solid var(--border);
+border-radius: 8px;
+padding: 8px 10px;
+font-size: 12px;
+box-shadow: var(--shadow);
+opacity: 0;
+transition: opacity 0.1s ease;
+white-space: nowrap;
+max-width: 240px;
+z-index: 5;
+color: var(--text);
+}
+.trends-tooltip.visible { opacity: 1; }
+.trends-tooltip .tt-time {
+color: var(--muted);
+font-size: 10.5px;
+text-transform: uppercase;
+letter-spacing: 0.03em;
+margin-bottom: 4px;
+}
+.trends-tooltip .tt-row { display: flex; align-items: center; gap: 6px; padding: 1px 0; }
+.trends-tooltip .tt-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.trends-legend-item { cursor: pointer; transition: opacity 0.15s ease; user-select: none; }
+.trends-legend-item.is-hidden { opacity: 0.35; text-decoration: line-through; }
+.trends-legend-item.is-active { font-weight: 700; }
 footer {
 padding: 24px 24px;
 color: var(--muted);
@@ -427,9 +554,7 @@ max-width: 1180px;
 margin: 0 auto;
 line-height: 1.6;
 }
-
 @keyframes shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
-
 /* ---------- mobile: table -> stacked cards ---------- */
 @media (max-width: 760px) {
 .hero-inner { padding: 32px 20px 22px; }
@@ -467,7 +592,7 @@ input[type="text"] { width: 100%; }
 <span class="hero-word-wrap">
 <svg class="scribble-circle" viewBox="0 0 220 140" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 <path d="M20,78 C8,42 46,10 90,9 C136,8 172,24 176,58 C180,96 140,122 90,120 C46,118 24,112 20,78 Z" fill="none" stroke="#e8463f" stroke-width="6" stroke-linecap="round"/>
-<path d="M25,72 C16,44 50,16 88,15 C128,14 158,27 163,54" fill="none" stroke="#e8463f" stroke-width="3" stroke-linecap="round" opacity="0.5"/>
+<path d="M25,72 C16,44 50,16 88,15 C128,14 158,27 163,54" fill="none" stroke="#e8463f" stroke-width="6" stroke-linecap="round" fill-opacity="0"/>
 </svg>
 <span class="word-pool">Pool</span><span class="word-scout">Scout</span>
 </span>
@@ -476,6 +601,11 @@ input[type="text"] { width: 100%; }
 </svg>
 </h1>
 <p class="hero-tagline">Solana new-pool risk scout &amp; token due-diligence agent.</p>
+<div class="hero-stats" id="hero-stats">
+<div class="hero-stat"><div class="hero-stat-num" id="hero-stat-pools">0</div><div class="hero-stat-label">Pools scouted</div></div>
+<div class="hero-stat"><div class="hero-stat-num" id="hero-stat-worth">0</div><div class="hero-stat-label">Worth a look</div></div>
+<div class="hero-stat"><div class="hero-stat-num" id="hero-stat-mode">—</div><div class="hero-stat-label">Data mode</div></div>
+</div>
 </div>
 <div class="attribution">Data: CoinGecko (onchain, network: solana)</div>
 </div>
@@ -499,7 +629,7 @@ input[type="text"] { width: 100%; }
 <button data-filter="avoid" onclick="setVerdictFilter('avoid', this)">Avoid</button>
 </div>
 </div>
-<div class="table-wrap">
+<div class="table-wrap reveal">
 <table>
 <thead>
 <tr>
@@ -524,7 +654,7 @@ input[type="text"] { width: 100%; }
 </div>
 <p class="muted">No live key handy? Try a sample token — known samples are labelled SAMPLE in the memo below.</p>
 <div id="diligence-error"></div>
-<div id="diligence-body"></div>
+<div id="diligence-body" class="reveal"></div>
 </section>
 <section id="tab-trends" class="tab-content">
 <div class="toolbar">
@@ -544,19 +674,22 @@ input[type="text"] { width: 100%; }
 <button class="primary" id="trends-compare-btn" onclick="loadTrends()">Compare</button>
 <span class="muted" id="trends-status">Pick up to 8 pools, then Compare.</span>
 </div>
-<div class="table-wrap trends-pool-picker" id="trends-pool-picker-wrap">
+<div class="table-wrap trends-pool-picker reveal" id="trends-pool-picker-wrap">
 <div class="trends-pool-picker-header">
 <span class="label">Select pools (max 8)</span>
 <button class="copy-btn" type="button" onclick="toggleAllTrendsPools()">Select all</button>
 </div>
 <div id="trends-pool-list" class="muted">Load the Scout tab first to populate pools.</div>
 </div>
-<div id="trends-liquidity-strip"></div>
-<div class="table-wrap trends-chart-card">
+<div id="trends-liquidity-strip" class="reveal"></div>
+<div class="table-wrap trends-chart-card reveal">
+<div class="trends-chart-wrap" id="trends-chart-wrap">
 <svg id="trends-chart" width="100%" height="320" viewBox="0 0 960 320" preserveAspectRatio="none"></svg>
+<div class="trends-tooltip" id="trends-tooltip"></div>
+</div>
 </div>
 <div id="trends-chart-legend"></div>
-<div class="table-wrap trends-table-card">
+<div class="table-wrap trends-table-card reveal">
 <table>
 <thead>
 <tr><th>Pool</th><th>Start</th><th>End</th><th>% Change</th><th>High</th><th>Low</th><th>Source</th></tr>
@@ -564,7 +697,7 @@ input[type="text"] { width: 100%; }
 <tbody id="trends-table-body"></tbody>
 </table>
 </div>
-<div class="memo-card wide" id="trends-insights">
+<div class="memo-card wide reveal" id="trends-insights">
 <div class="label">What this suggests</div>
 <ul id="trends-insights-list"><li>Pick one or more pools and hit Compare to see observations here.</li></ul>
 </div>
@@ -582,7 +715,11 @@ let scoutFilter = 'all';
 let trendsSelectedRange = '1H';
 let trendsSelectedPools = new Set();
 const TRENDS_MAX_POOLS = 8;
-const TRENDS_COLORS = ['#e8463f', '#e8b23d', '#4ad9a8', '#5aa9e6', '#c17fe0', '#ff8c42', '#7fd1b9', '#e65a9d'];
+const TRENDS_COLORS = ['#d1382f', '#9a6b08', '#0f9d68', '#2f6fb0', '#8e4fc2', '#c2662c', '#1f8f8a', '#b23d79'];
+let trendsHiddenSeries = new Set();
+let trendsActiveSeries = null;
+let lastTrendsSeries = [];
+let lastTrendsChartState = null;
 
 function showTab(name) {
 document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
@@ -742,7 +879,7 @@ rows.forEach(pool => {
 const tr = document.createElement('tr');
 const txns = pool.txns_24h || {};
 tr.innerHTML = `
-<td data-label="Pool"><strong>${pool.name}</strong><div class="addr-row"><span class="addr-text">${pool.address}</span><button class="copy-btn" type="button" data-copy="${pool.address}" onclick="copyAddress(this)" title="Copy address">⧉</button></div></td>
+<td data-label="Pool"><strong class="pool-name-link" onclick="goToDiligence('${pool.address}')">${pool.name}</strong><div class="addr-row"><span class="addr-text">${pool.address}</span><button class="copy-btn" type="button" data-copy="${pool.address}" onclick="copyAddress(this)" title="Copy address">⧉</button></div><div class="pool-actions"><button class="action-pill" type="button" onclick="goToDiligence('${pool.address}')">Diligence</button><button class="action-pill trends-pill" type="button" onclick="addToTrends('${pool.address}')">+ Trends</button></div></td>
 <td data-label="Score" class="score">${fmtScore(pool.score)}</td>
 <td data-label="Verdict"><span class="verdict ${verdictClass(pool.verdict)}">${pool.verdict}</span>
 <ul class="reasons">${pool.reasons.map(r => '<li>' + r + '</li>').join('')}</ul>
@@ -769,6 +906,7 @@ status.textContent = data.mode === 'live'
 ? 'Live from CoinGecko · ' + data.pools.length + ' pools'
 : 'SAMPLE data · ' + data.pools.length + ' pools';
 scoutData = data.pools;
+updateHeroStats(data);
 renderScoutTable();
 renderTrendsPoolPicker();
 } catch (err) {
@@ -776,6 +914,54 @@ status.textContent = 'Failed to load scout data.';
 body.innerHTML = '<tr class="empty-row"><td colspan="8" class="empty-state"><span class="big-icon">⚠️</span>Could not reach the PoolScout backend. ' + err + '</td></tr>';
 }
 }
+function updateHeroStats(data) {
+const pools = data.pools || [];
+const worthCount = pools.filter(p => p.verdict === 'Worth a look').length;
+animateCount(document.getElementById('hero-stat-pools'), pools.length);
+animateCount(document.getElementById('hero-stat-worth'), worthCount);
+const modeEl = document.getElementById('hero-stat-mode');
+if (modeEl) modeEl.textContent = data.mode === 'live' ? 'LIVE' : 'SAMPLE';
+}
+
+function animateCount(el, target) {
+if (!el) return;
+const duration = 800;
+const start = performance.now();
+function tick(now) {
+const t = Math.min(1, (now - start) / duration);
+const eased = 1 - Math.pow(1 - t, 3);
+el.textContent = Math.round(target * eased).toLocaleString();
+if (t < 1) requestAnimationFrame(tick);
+else el.textContent = target.toLocaleString();
+}
+requestAnimationFrame(tick);
+}
+
+function goToDiligence(address) {
+document.getElementById('token-address').value = address;
+showTab('diligence');
+loadDiligence();
+}
+
+function addToTrends(address) {
+const pool = scoutData.find(p => p.address === address);
+const label = pool ? pool.name : address;
+if (trendsSelectedPools.has(address)) {
+showTab('trends');
+document.getElementById('trends-status').textContent = label + ' is already selected for Trends.';
+return;
+}
+if (trendsSelectedPools.size >= TRENDS_MAX_POOLS) {
+showTab('trends');
+document.getElementById('trends-status').textContent = 'You can compare up to ' + TRENDS_MAX_POOLS + ' pools at a time.';
+return;
+}
+trendsSelectedPools.add(address);
+renderTrendsPoolPicker();
+showTab('trends');
+document.getElementById('trends-status').textContent = label + ' added — hit Compare to chart it.';
+}
+
 async function loadDiligence() {
 const address = document.getElementById('token-address').value.trim();
 const errorEl = document.getElementById('diligence-error');
@@ -823,11 +1009,36 @@ card.innerHTML = `
 grid.appendChild(card);
 });
 body.appendChild(grid);
+animateMemoCounters(grid, data.memo);
 } catch (err) {
 body.innerHTML = '';
 errorEl.textContent = 'Failed to load diligence memo: ' + err;
 }
 }
+function animateMemoCounters(grid, memo) {
+const cards = grid.querySelectorAll('.memo-card');
+Object.keys(memo).forEach((key, i) => {
+const field = memo[key];
+const card = cards[i];
+if (!card || !field) return;
+const num = Number(field.value);
+if (field.value === null || field.value === undefined || typeof field.value === 'boolean' || Number.isNaN(num)) return;
+if (/address$/i.test(key) && typeof field.value === 'string') return;
+const valueEl = card.querySelector('.value');
+if (!valueEl) return;
+const duration = 700;
+const start = performance.now();
+function tick(now) {
+const t = Math.min(1, (now - start) / duration);
+const eased = 1 - Math.pow(1 - t, 3);
+valueEl.textContent = fmtMemoValue(key, num * eased);
+if (t < 1) requestAnimationFrame(tick);
+else valueEl.textContent = fmtMemoValue(key, field.value);
+}
+requestAnimationFrame(tick);
+});
+}
+
 // ---------------------------------------------------------------------------
 // Trends tab — pool picker, range/metric controls, SVG chart, comparison
 // table, and rule-based "What this suggests" observations.
@@ -918,25 +1129,47 @@ const hasHistory = s.points && s.points.length >= 2;
 const dimStyle = hasHistory ? '' : ' style="opacity:0.5;"';
 const badge = s.mode === 'sample' ? 'SAMPLE' : 'live';
 const name = s.name || s.address;
-return '<span class="trends-legend-item"' + dimStyle + '><span class="trends-legend-dot" style="background:' + color + '"></span>' + name + ' <span class="muted">(' + badge + ')</span></span>';
+const hiddenCls = trendsHiddenSeries.has(s.address) ? ' is-hidden' : '';
+const activeCls = trendsActiveSeries === s.address ? ' is-active' : '';
+return '<span class="trends-legend-item' + hiddenCls + activeCls + '"' + dimStyle + ' onclick="toggleSeriesVisibility(\'' + s.address + '\')" onmouseenter="highlightSeries(\'' + s.address + '\')" onmouseleave="clearHighlight()"><span class="trends-legend-dot" style="background:' + color + '"></span>' + name + ' (' + badge + ')</span>';
 }).join('');
 }
 
+function toggleSeriesVisibility(address) {
+if (trendsHiddenSeries.has(address)) trendsHiddenSeries.delete(address);
+else trendsHiddenSeries.add(address);
+renderTrendsChart(lastTrendsSeries);
+}
+
+function highlightSeries(address) {
+trendsActiveSeries = address;
+renderTrendsChart(lastTrendsSeries);
+}
+
+function clearHighlight() {
+trendsActiveSeries = null;
+renderTrendsChart(lastTrendsSeries);
+}
+
+function sanitizeId(address) { return 'tp-' + address.replace(/[^a-zA-Z0-9]/g, ''); }
+
 function renderTrendsChart(series) {
+lastTrendsSeries = series;
 const svg = document.getElementById('trends-chart');
 const width = 960, height = 320;
 const padding = { top: 20, right: 74, bottom: 26, left: 54 };
-const plottable = series.filter(s => s.points && s.points.length >= 2);
+const plottable = series.filter(s => s.points && s.points.length >= 2 && !trendsHiddenSeries.has(s.address));
 if (plottable.length === 0) {
-svg.innerHTML = '<text x="' + (width / 2) + '" y="' + (height / 2) + '" fill="#94939c" font-size="13" text-anchor="middle">Not enough history to chart (need at least 2 points per pool).</text>';
+svg.innerHTML = '<text x="' + (width / 2) + '" y="' + (height / 2) + '" fill="#726f63" font-size="13" text-anchor="middle">Not enough history to chart (need at least 2 points per pool).</text>';
 renderTrendsLegend(series);
+lastTrendsChartState = null;
 return;
 }
 const normalized = plottable.map(s => {
 const base = s.points[0].value;
 const times = s.points.map(p => new Date(p.t).getTime());
 const pct = s.points.map(p => (base ? ((p.value - base) / base) * 100 : 0));
-return { address: s.address, times: times, pct: pct };
+return { address: s.address, name: s.name, times: times, pct: pct, values: s.points.map(p => p.value) };
 });
 let minPct = 0, maxPct = 0, minT = Infinity, maxT = -Infinity;
 normalized.forEach(s => {
@@ -961,8 +1194,8 @@ const firstGrid = Math.ceil(minPct / gridStep) * gridStep;
 for (let v = firstGrid; v <= maxPct; v += gridStep) {
 const y = yFor(v);
 const isZero = Math.abs(v) < 1e-9;
-parts.push('<line x1="' + padding.left + '" y1="' + y.toFixed(1) + '" x2="' + (width - padding.right) + '" y2="' + y.toFixed(1) + '" stroke="' + (isZero ? '#3d3d44' : '#232327') + '" stroke-width="' + (isZero ? '1.4' : '1') + '"' + (isZero ? '' : ' stroke-dasharray="3 4"') + ' />');
-parts.push('<text x="' + (padding.left - 8) + '" y="' + (y + 4).toFixed(1) + '" fill="#94939c" font-size="11" text-anchor="end">' + (v > 0 ? '+' : '') + v + '%</text>');
+parts.push('<line x1="' + padding.left + '" y1="' + y.toFixed(1) + '" x2="' + (width - padding.right) + '" y2="' + y.toFixed(1) + '" stroke="' + (isZero ? '#c9c4b2' : '#e7e3d6') + '" stroke-width="' + (isZero ? '2' : '1') + '" ' + (isZero ? 'stroke-dasharray="3 3"' : '') + ' />');
+parts.push('<text x="' + (padding.left - 8) + '" y="' + (y + 4).toFixed(1) + '" fill="#726f63" font-size="11" text-anchor="end">' + (v > 0 ? '+' : '') + v + '%</text>');
 }
 // Vertical guide lines with time labels along the bottom.
 const spanMs = maxT - minT;
@@ -977,24 +1210,107 @@ const vDivs = 4;
 for (let i = 0; i <= vDivs; i++) {
 const t = minT + (spanMs * i) / vDivs;
 const x = xFor(t);
-parts.push('<line x1="' + x.toFixed(1) + '" y1="' + padding.top + '" x2="' + x.toFixed(1) + '" y2="' + (height - padding.bottom) + '" stroke="#232327" stroke-width="1" stroke-dasharray="3 4" />');
+parts.push('<line x1="' + x.toFixed(1) + '" y1="' + padding.top + '" x2="' + x.toFixed(1) + '" y2="' + (height - padding.bottom) + '" stroke="#e7e3d6" stroke-width="1" stroke-dasharray="3 4" />');
 const anchor = i === 0 ? 'start' : (i === vDivs ? 'end' : 'middle');
-parts.push('<text x="' + x.toFixed(1) + '" y="' + (height - 8) + '" fill="#94939c" font-size="11" text-anchor="' + anchor + '">' + fmtAxisTime(t) + '</text>');
+parts.push('<text x="' + x.toFixed(1) + '" y="' + (height - 8) + '" fill="#726f63" font-size="11" text-anchor="' + anchor + '">' + fmtAxisTime(t) + '</text>');
 }
 normalized.forEach(s => {
 const color = colorForAddress(s.address, series);
+const isActive = !trendsActiveSeries || trendsActiveSeries === s.address;
+const opacity = isActive ? 1 : 0.22;
+const strokeWidth = trendsActiveSeries === s.address ? 3.5 : 2.5;
 const d = s.times.map((t, i) => (i === 0 ? 'M' : 'L') + xFor(t).toFixed(1) + ',' + yFor(s.pct[i]).toFixed(1)).join(' ');
-parts.push('<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />');
+parts.push('<path id="' + sanitizeId(s.address) + '" data-address="' + s.address + '" d="' + d + '" fill="none" stroke="' + color + '" stroke-width="' + strokeWidth + '" opacity="' + opacity + '" style="transition: opacity 0.15s ease;" />');
 const lastIdx = s.times.length - 1;
 const lastX = xFor(s.times[lastIdx]);
 const lastY = yFor(s.pct[lastIdx]);
-parts.push('<circle cx="' + lastX.toFixed(1) + '" cy="' + lastY.toFixed(1) + '" r="3.5" fill="' + color + '" />');
+parts.push('<circle cx="' + lastX.toFixed(1) + '" cy="' + lastY.toFixed(1) + '" r="3.5" fill="' + color + '" opacity="' + opacity + '" />');
 // End-of-line value label: this pool's total % change over the range.
 const lastPct = s.pct[lastIdx];
-parts.push('<text x="' + (lastX + 8).toFixed(1) + '" y="' + (lastY + 4).toFixed(1) + '" fill="' + color + '" font-size="12" font-weight="700">' + (lastPct >= 0 ? '+' : '') + lastPct.toFixed(1) + '%</text>');
+parts.push('<text x="' + (lastX + 8).toFixed(1) + '" y="' + (lastY + 4).toFixed(1) + '" fill="' + color + '" font-size="12" font-weight="700" opacity="' + opacity + '">' + (lastPct >= 0 ? '+' : '') + lastPct.toFixed(1) + '%</text>');
 });
+parts.push('<g id="chart-crosshair"></g>');
 svg.innerHTML = parts.join('');
 renderTrendsLegend(series);
+lastTrendsChartState = { normalized: normalized, minT: minT, maxT: maxT, xFor: xFor, yFor: yFor, padding: padding, plotW: plotW, plotH: plotH, series: series };
+attachChartHover();
+}
+
+function attachChartHover() {
+const svg = document.getElementById('trends-chart');
+const wrap = document.getElementById('trends-chart-wrap');
+const tooltip = document.getElementById('trends-tooltip');
+if (!svg || !lastTrendsChartState) return;
+svg.onmousemove = function(evt) {
+const state = lastTrendsChartState;
+if (!state) return;
+const rect = svg.getBoundingClientRect();
+const scaleX = 960 / rect.width;
+const scaleY = 320 / rect.height;
+const mouseXpx = evt.clientX - rect.left;
+const mouseYpx = evt.clientY - rect.top;
+let t = state.minT + ((mouseXpx * scaleX - state.padding.left) / state.plotW) * (state.maxT - state.minT);
+t = Math.max(state.minT, Math.min(state.maxT, t));
+// Nearest index per series (by time), then find series nearest to cursor vertically for live-highlight.
+let nearestAddr = null, nearestDist = Infinity;
+const rows = state.normalized.map(s => {
+let bestI = 0, bestDiff = Infinity;
+s.times.forEach((st, i) => { const diff = Math.abs(st - t); if (diff < bestDiff) { bestDiff = diff; bestI = i; } });
+const y = state.yFor(s.pct[bestI]);
+const dist = Math.abs(mouseYpx * scaleY - y);
+if (dist < nearestDist) { nearestDist = dist; nearestAddr = s.address; }
+return { address: s.address, name: s.name, value: s.values[bestI], pct: s.pct[bestI], t: s.times[bestI] };
+});
+// crosshair line + dots
+const x = state.xFor(rows[0] ? rows[0].t : t);
+const crossParts = ['<line x1="' + x.toFixed(1) + '" y1="' + state.padding.top + '" x2="' + x.toFixed(1) + '" y2="' + (320 - state.padding.bottom) + '" stroke="#b7b19f" stroke-width="1" stroke-dasharray="4 3" />'];
+rows.forEach(r => {
+const color = colorForAddress(r.address, state.series);
+const y = state.yFor(r.pct);
+crossParts.push('<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="4" fill="' + color + '" stroke="#ffffff" stroke-width="1.5" />');
+});
+const crosshairEl = document.getElementById('chart-crosshair');
+if (crosshairEl) crosshairEl.innerHTML = crossParts.join('');
+// live line highlight based on cursor proximity (only when no legend-driven hover active)
+if (!trendsActiveSeries) {
+state.normalized.forEach(s => {
+const path = document.getElementById(sanitizeId(s.address));
+if (!path) return;
+const isNear = s.address === nearestAddr;
+path.setAttribute('opacity', isNear ? '1' : '0.3');
+path.setAttribute('stroke-width', isNear ? '3.5' : '2.5');
+});
+}
+// tooltip content
+const d = new Date(rows[0] ? rows[0].t : t);
+const timeLabel = d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+let ttHtml = '<div class="tt-time">' + timeLabel + '</div>';
+rows.forEach(r => {
+const color = colorForAddress(r.address, state.series);
+const pctText = (r.pct >= 0 ? '+' : '') + r.pct.toFixed(1) + '%';
+ttHtml += '<div class="tt-row"><span class="tt-dot" style="background:' + color + '"></span><strong>' + (r.name || r.address) + '</strong>&nbsp;' + fmtUsd(r.value) + ' (' + pctText + ')</div>';
+});
+tooltip.innerHTML = ttHtml;
+tooltip.classList.add('visible');
+const wrapRect = wrap.getBoundingClientRect();
+let left = mouseXpx + 16;
+if (left + 220 > wrapRect.width) left = mouseXpx - 236;
+tooltip.style.left = Math.max(4, left) + 'px';
+tooltip.style.top = '14px';
+};
+svg.onmouseleave = function() {
+const crosshairEl = document.getElementById('chart-crosshair');
+if (crosshairEl) crosshairEl.innerHTML = '';
+tooltip.classList.remove('visible');
+if (!trendsActiveSeries && lastTrendsChartState) {
+lastTrendsChartState.normalized.forEach(s => {
+const path = document.getElementById(sanitizeId(s.address));
+if (!path) return;
+path.setAttribute('opacity', '1');
+path.setAttribute('stroke-width', '2.5');
+});
+}
+};
 }
 
 function renderTrendsTable(series, metric) {
@@ -1109,6 +1425,48 @@ renderTrendsInsights(series, metric);
 } catch (err) {
 status.textContent = 'Failed to load trends: ' + err;
 }
+}
+// ---------------------------------------------------------------------------
+// Page-load flourishes: scribble circle + underline draw themselves on,
+// scroll-reveal for sections, and the animated hero stat counters above.
+// ---------------------------------------------------------------------------
+function initDrawOnLoad() {
+document.querySelectorAll('svg.scribble-circle path, svg.underline-stroke path').forEach(path => {
+const len = path.getTotalLength();
+path.style.strokeDasharray = len;
+path.style.strokeDashoffset = len;
+// Force a reflow so the browser registers the starting offset before animating.
+path.getBoundingClientRect();
+requestAnimationFrame(() => { path.style.strokeDashoffset = 0; });
+});
+}
+
+function initScrollReveal() {
+const targets = document.querySelectorAll('.reveal');
+if (!('IntersectionObserver' in window)) {
+targets.forEach(el => el.classList.add('is-visible'));
+return;
+}
+const observer = new IntersectionObserver((entries) => {
+entries.forEach(entry => {
+if (entry.isIntersecting) {
+entry.target.classList.add('is-visible');
+observer.unobserve(entry.target);
+}
+});
+}, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+targets.forEach(el => observer.observe(el));
+}
+
+function initPageFlourishes() {
+initDrawOnLoad();
+initScrollReveal();
+}
+
+if (document.readyState === 'loading') {
+document.addEventListener('DOMContentLoaded', initPageFlourishes);
+} else {
+initPageFlourishes();
 }
 loadScout();
 </script>
