@@ -238,10 +238,10 @@ async def fetch_token_diligence_live(address: str) -> dict:
         raise CoinGeckoError(f"No token found for address {address}")
     volume_usd = _attr(data_attrs, "volume_usd", {}) or {}
     pools_data = pools_payload.get("data", []) or []
+    normalized_pools = [_normalize_pool(p, pools_path) for p in pools_data]
     oldest_pool_age = None
     best_pool_liquidity = None
     if pools_data:
-        normalized_pools = [_normalize_pool(p, pools_path) for p in pools_data]
         ages = [p["age_hours"] for p in normalized_pools if p["age_hours"] is not None]
         liquidities = [p["liquidity_usd"] for p in normalized_pools if p["liquidity_usd"] is not None]
         oldest_pool_age = max(ages) if ages else None
@@ -268,6 +268,7 @@ async def fetch_token_diligence_live(address: str) -> dict:
         "description": field(_attr(info_attrs, "description"), info_path),
         "websites": field(_attr(info_attrs, "websites"), info_path),
         "pools_found": field(len(pools_data), pools_path),
+        "pools": normalized_pools,
     }
 
 
@@ -384,6 +385,10 @@ SAMPLE_TOKENS: dict[str, dict] = {
 
 def get_sample_pools() -> list[dict]:
     return [dict(pool) for pool in SAMPLE_POOLS]
+
+
+def get_sample_pools_for_token(token_address: str) -> list[dict]:
+    return [dict(pool) for pool in SAMPLE_POOLS if pool.get("token_address") == token_address]
 
 
 def get_sample_token(address: str) -> Optional[dict]:
