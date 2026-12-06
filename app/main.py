@@ -938,7 +938,9 @@ requestAnimationFrame(tick);
 }
 
 function goToDiligence(address) {
-document.getElementById('token-address').value = address;
+const pool = scoutData.find(p => p.address === address);
+const target = (pool && pool.token_address) || address;
+document.getElementById('token-address').value = target;
 showTab('diligence');
 loadDiligence();
 }
@@ -976,13 +978,14 @@ body.innerHTML = renderDiligenceSkeleton();
 try {
 const res = await fetch('/api/diligence/' + encodeURIComponent(address));
 const data = await res.json();
-setSampleBanner(data.mode === 'sample');
 if (data.error) {
+setSampleBanner(false);
 body.innerHTML = '';
 errorEl.textContent = data.error;
 return;
 }
 body.innerHTML = '';
+setSampleBanner(data.mode === 'sample');
 const header = document.createElement('div');
 header.className = 'diligence-address-row';
 header.innerHTML = `
@@ -1124,6 +1127,7 @@ if (!series || series.length === 0) return;
 series.forEach(s => {
 const color = colorForAddress(s.address, series);
 const item = document.createElement('span');
+item.dataset.addr = s.address;
 item.className = 'trends-legend-item' + (trendsHiddenSeries.has(s.address) ? ' is-hidden' : '') + (trendsActiveSeries === s.address ? ' is-active' : '');
 if (!(s.points && s.points.length >= 2)) item.style.opacity = '0.5';
 item.addEventListener('click', () => toggleSeriesVisibility(s.address));
@@ -1146,12 +1150,29 @@ renderTrendsChart(lastTrendsSeries);
 
 function highlightSeries(address) {
 trendsActiveSeries = address;
-renderTrendsChart(lastTrendsSeries);
+document.querySelectorAll('.trends-legend-item').forEach(el => {
+el.classList.toggle('is-active', el.dataset.addr === address);
+});
+if (!lastTrendsChartState) return;
+lastTrendsChartState.normalized.forEach(s => {
+const path = document.getElementById(sanitizeId(s.address));
+if (!path) return;
+const isActive = s.address === address;
+path.setAttribute('opacity', isActive ? '1' : '0.22');
+path.setAttribute('stroke-width', isActive ? '3.5' : '2.5');
+});
 }
 
 function clearHighlight() {
 trendsActiveSeries = null;
-renderTrendsChart(lastTrendsSeries);
+document.querySelectorAll('.trends-legend-item').forEach(el => el.classList.remove('is-active'));
+if (!lastTrendsChartState) return;
+lastTrendsChartState.normalized.forEach(s => {
+const path = document.getElementById(sanitizeId(s.address));
+if (!path) return;
+path.setAttribute('opacity', '1');
+path.setAttribute('stroke-width', '2.5');
+});
 }
 
 function sanitizeId(address) { return 'tp-' + address.replace(/[^a-zA-Z0-9]/g, ''); }
