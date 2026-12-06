@@ -143,9 +143,15 @@ def _normalize_pool(pool_obj: dict, source_path: str) -> dict:
     }
     name = _attr(attributes, "name", "n/a")
     address = _attr(attributes, "address", "n/a")
+    relationships = pool_obj.get("relationships", {}) if isinstance(pool_obj, dict) else {}
+    base_token = relationships.get("base_token", {}) if isinstance(relationships, dict) else {}
+    base_data = base_token.get("data", {}) if isinstance(base_token, dict) else {}
+    token_id = base_data.get("id") if isinstance(base_data, dict) else None
+    token_address = token_id.split("_", 1)[1] if isinstance(token_id, str) and "_" in token_id else token_id
     return {
         "name": name if name else "n/a",
         "address": address if address else "n/a",
+        "token_address": token_address,
         "liquidity_usd": reserve_usd,
         "age_hours": _age_hours_from_created_at(_attr(attributes, "pool_created_at")),
         "volume_24h_usd": _to_float(volume_usd.get("h24") if isinstance(volume_usd, dict) else None),
@@ -276,6 +282,7 @@ SAMPLE_POOLS: list[dict] = [
     {
         "name": "WIF/SOL",
         "address": "SampLe1WifSoLPooLAddre55xxxxxxxxxxxxxxxxxx",
+        "token_address": "SampLeTokenWifxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "liquidity_usd": 182_450.0,
         "age_hours": 72.0,
         "volume_24h_usd": 410_200.0,
@@ -286,6 +293,7 @@ SAMPLE_POOLS: list[dict] = [
     {
         "name": "BONK/SOL",
         "address": "SampLe2BonkSoLPooLAddre55xxxxxxxxxxxxxxxxx",
+        "token_address": "SampLeTokenBonkxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "liquidity_usd": 64_300.0,
         "age_hours": 5.5,
         "volume_24h_usd": 320_100.0,
