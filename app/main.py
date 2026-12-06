@@ -19,6 +19,7 @@ from app.coingecko import (
     fetch_token_diligence_live,
     get_sample_ohlcv,
     get_sample_pools,
+    get_sample_pools_for_token,
     get_sample_token,
     list_sample_token_addresses,
 )
@@ -582,6 +583,104 @@ margin-bottom: 3px;
 .filter-group { margin-left: 0; }
 input[type="text"] { width: 100%; }
 }
+
+/* ---------- token detail view ---------- */
+.detail-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+.detail-back-btn {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 9px 16px;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+.detail-back-btn:hover { border-color: var(--gold); color: var(--gold-ink); }
+.detail-header-main { min-width: 0; flex: 1; }
+.detail-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.detail-token-name {
+  font-family: 'Anton', sans-serif;
+  font-size: 28px;
+  margin: 0;
+  color: var(--text);
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+.symbol-badge {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  padding: 3px 11px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 12px;
+  text-transform: uppercase;
+}
+.mode-badge {
+  padding: 3px 11px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  background: var(--panel-2);
+  color: var(--muted);
+}
+.mode-badge.mode-live { background: var(--worth-dim); color: var(--worth); }
+.mode-badge.mode-sample { background: var(--gold-dim); color: var(--gold-ink); }
+#detail-error { color: var(--avoid); margin-bottom: 12px; font-size: 13px; }
+.detail-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.stat-card .value { font-size: 17px; }
+.detail-main-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 16px;
+  margin-bottom: 18px;
+  align-items: start;
+}
+@media (max-width: 900px) { .detail-main-grid { grid-template-columns: 1fr; } }
+.detail-chart-card { padding: 16px; }
+.detail-chart-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.pct-badge {
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 13px;
+  background: var(--panel-2);
+  color: var(--muted);
+}
+.pct-badge.pct-up { background: var(--worth-dim); color: var(--worth); }
+.pct-badge.pct-down { background: var(--avoid-dim); color: var(--avoid); }
+.detail-scout-risk-card { padding: 16px; align-self: start; }
+.detail-scout-risk-card .score-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+.detail-pools-card { padding: 0; margin-top: 4px; }
+.detail-pools-header { padding: 14px 16px 0; }
+.detail-pools-header .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+@media (max-width: 760px) {
+.detail-header { flex-wrap: wrap; }
+}
 </style>
 </head>
 <body>
@@ -703,6 +802,52 @@ input[type="text"] { width: 100%; }
 </div>
 </section>
 </div>
+<section id="tab-detail" class="tab-content">
+<div class="detail-header reveal">
+<button class="detail-back-btn" type="button" onclick="backFromDetail()">&larr; Back</button>
+<div class="detail-header-main">
+<div class="detail-title-row">
+<h2 class="detail-token-name" id="detail-token-name">&mdash;</h2>
+<span class="symbol-badge" id="detail-token-symbol">&mdash;</span>
+<span class="mode-badge" id="detail-mode-badge">&mdash;</span>
+</div>
+<div class="addr-row">
+<span class="addr-text" id="detail-token-address">&mdash;</span>
+<button class="copy-btn" type="button" id="detail-copy-btn" onclick="copyAddress(this)" title="Copy address">&#10697;</button>
+</div>
+</div>
+</div>
+<div id="detail-error"></div>
+<div class="detail-stat-grid reveal" id="detail-stat-grid"></div>
+<div class="detail-main-grid">
+<div class="table-wrap detail-chart-card reveal">
+<div class="detail-chart-toolbar">
+<div class="filter-group" id="detail-range-group">
+<button class="active" data-range="1H" onclick="setDetailRange('1H', this)">1H</button>
+<button data-range="24H" onclick="setDetailRange('24H', this)">24H</button>
+<button data-range="7D" onclick="setDetailRange('7D', this)">7D</button>
+<button data-range="30D" onclick="setDetailRange('30D', this)">30D</button>
+</div>
+<span class="pct-badge" id="detail-pct-badge">&mdash;</span>
+</div>
+<div class="trends-chart-wrap" id="detail-chart-wrap">
+<svg id="detail-chart" width="100%" height="280" viewBox="0 0 960 280" preserveAspectRatio="none"></svg>
+<div class="trends-tooltip" id="detail-chart-tooltip"></div>
+</div>
+<div class="muted" id="detail-chart-status" style="margin-top:8px;"></div>
+</div>
+<div class="table-wrap detail-scout-risk-card reveal" id="detail-scout-risk-card" style="display:none;"></div>
+</div>
+<div class="table-wrap detail-pools-card reveal">
+<div class="detail-pools-header"><span class="label">Pools for this token</span></div>
+<table>
+<thead>
+<tr><th>Pool</th><th>Liquidity</th><th>24h Volume</th><th>Price</th><th>Age</th></tr>
+</thead>
+<tbody id="detail-pools-body"></tbody>
+</table>
+</div>
+</section>
 </main>
 <footer>
 PoolScout — built for the Superteam Earn "Long Tail: AI Agents with CoinGecko Data" hackathon.
@@ -879,7 +1024,7 @@ rows.forEach(pool => {
 const tr = document.createElement('tr');
 const txns = pool.txns_24h || {};
 tr.innerHTML = `
-<td data-label="Pool"><strong class="pool-name-link" onclick="goToDiligence('${pool.address}')">${pool.name}</strong><div class="addr-row"><span class="addr-text">${pool.address}</span><button class="copy-btn" type="button" data-copy="${pool.address}" onclick="copyAddress(this)" title="Copy address">⧉</button></div><div class="pool-actions"><button class="action-pill" type="button" onclick="goToDiligence('${pool.address}')">Diligence</button><button class="action-pill trends-pill" type="button" onclick="addToTrends('${pool.address}')">+ Trends</button></div></td>
+<td data-label="Pool"><strong class="pool-name-link" onclick="openTokenDetailFromScout('${pool.address}')">${pool.name}</strong><div class="addr-row"><span class="addr-text">${pool.address}</span><button class="copy-btn" type="button" data-copy="${pool.address}" onclick="copyAddress(this)" title="Copy address">⧉</button></div><div class="pool-actions"><button class="action-pill" type="button" onclick="openTokenDetailFromScout('${pool.address}')">Diligence</button><button class="action-pill trends-pill" type="button" onclick="addToTrends('${pool.address}')">+ Trends</button></div></td>
 <td data-label="Score" class="score">${fmtScore(pool.score)}</td>
 <td data-label="Verdict"><span class="verdict ${verdictClass(pool.verdict)}">${pool.verdict}</span>
 <ul class="reasons">${pool.reasons.map(r => '<li>' + r + '</li>').join('')}</ul>
@@ -992,11 +1137,16 @@ header.innerHTML = `
 <span class="label">Token</span>
 <span class="addr-text">${data.token_address}</span>
 <button class="copy-btn" type="button" data-copy="${data.token_address}" onclick="copyAddress(this)" title="Copy address">⧉</button>
+<button class="action-pill" type="button" onclick="openTokenDetail('${data.token_address}', 'diligence')">Open token detail &rarr;</button>
 `;
 body.appendChild(header);
 const grid = document.createElement('div');
 grid.className = 'memo-grid';
-Object.entries(data.memo).forEach(([key, field]) => {
+// "pools" is an additive list field (used by the token detail view) rather
+// than a scalar {value, source} memo field, so the classic memo grid here
+// excludes it to keep this tab's display exactly as before.
+const memoFields = Object.fromEntries(Object.entries(data.memo).filter(([key]) => key !== 'pools'));
+Object.entries(memoFields).forEach(([key, field]) => {
 const card = document.createElement('div');
 card.className = 'memo-card';
 const label = key.replace(/_/g, ' ');
@@ -1012,7 +1162,7 @@ card.innerHTML = `
 grid.appendChild(card);
 });
 body.appendChild(grid);
-animateMemoCounters(grid, data.memo);
+animateMemoCounters(grid, memoFields);
 } catch (err) {
 body.innerHTML = '';
 errorEl.textContent = 'Failed to load diligence memo: ' + err;
@@ -1493,6 +1643,342 @@ document.addEventListener('DOMContentLoaded', initPageFlourishes);
 initPageFlourishes();
 }
 loadScout();
+
+// ---------------------------------------------------------------------------
+// Token detail view — opened from a Scout pool name/Diligence pill, or from
+// the "Open token detail" button after running Diligence. Reuses the
+// existing /api/diligence, /api/trends and /api/scout data only; no new
+// endpoints. Shown by swapping .tab-content visibility directly (it is not
+// one of the three nav tabs), remembering which tab to return to on Back.
+// ---------------------------------------------------------------------------
+let detailPreviousTab = 'scout';
+let detailCurrentTokenAddress = null;
+let detailCurrentRange = '1H';
+let detailPoolAddress = null;
+let lastDetailChartState = null;
+const DETAIL_STAT_FIELDS = [
+  ['price_usd', 'Price'],
+  ['market_cap_usd', 'Market cap'],
+  ['fdv_usd', 'FDV'],
+  ['liquidity_usd', 'Liquidity'],
+  ['volume_24h_usd', '24h Volume'],
+  ['gt_score', 'GT Score'],
+  ['pool_age_hours', 'Oldest pool age'],
+];
+
+function openTokenDetailFromScout(poolAddress) {
+  const pool = scoutData.find(p => p.address === poolAddress);
+  const target = (pool && pool.token_address) || poolAddress;
+  openTokenDetail(target, 'scout');
+}
+
+// Note: Scout's pool-name link and Diligence pill now open the token detail
+// view directly (openTokenDetailFromScout, above) instead of jumping to the
+// Diligence tab. The Diligence tab itself is unchanged and still works via
+// its own address input + "Run due diligence" button.
+
+function openTokenDetail(tokenAddress, previousTab) {
+  if (!tokenAddress) return;
+  detailPreviousTab = previousTab || detailPreviousTab || 'scout';
+  document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+  document.getElementById('tab-detail').classList.add('active');
+  loadTokenDetail(tokenAddress);
+}
+
+function backFromDetail() {
+  document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+  const target = document.getElementById('tab-' + detailPreviousTab) || document.getElementById('tab-scout');
+  target.classList.add('active');
+}
+
+async function loadTokenDetail(tokenAddress) {
+  detailCurrentTokenAddress = tokenAddress;
+  detailPoolAddress = null;
+  document.getElementById('detail-error').textContent = '';
+  document.getElementById('detail-token-name').textContent = '…';
+  document.getElementById('detail-token-symbol').textContent = '—';
+  const modeBadge = document.getElementById('detail-mode-badge');
+  modeBadge.textContent = '—';
+  modeBadge.className = 'mode-badge';
+  document.getElementById('detail-token-address').textContent = tokenAddress;
+  document.getElementById('detail-copy-btn').setAttribute('data-copy', tokenAddress);
+  document.getElementById('detail-scout-risk-card').style.display = 'none';
+  document.getElementById('detail-scout-risk-card').innerHTML = '';
+  document.getElementById('detail-pools-body').innerHTML = '<tr class="skeleton-row"><td colspan="5"><div class="skeleton-bar"></div></td></tr>';
+  document.getElementById('detail-chart-status').textContent = 'Loading…';
+  renderDetailChartEmpty();
+  renderDetailStatSkeleton();
+  try {
+    const res = await fetch('/api/diligence/' + encodeURIComponent(tokenAddress));
+    const data = await res.json();
+    if (data.error) {
+      document.getElementById('detail-error').textContent = data.error;
+      document.getElementById('detail-stat-grid').innerHTML = '';
+      document.getElementById('detail-pools-body').innerHTML = '<tr class="empty-row"><td colspan="5" class="empty-state">No pools found for this token.</td></tr>';
+      document.getElementById('detail-chart-status').textContent = '';
+      return;
+    }
+    renderDetailHeader(data);
+    renderDetailStatCards(data.memo);
+    const pools = data.memo.pools || [];
+    renderDetailPoolsTable(pools);
+    renderDetailScoutRisk(data.token_address);
+    if (pools.length > 0) {
+      const best = pools.slice().sort((a, b) => (Number(b.liquidity_usd) || 0) - (Number(a.liquidity_usd) || 0))[0];
+      detailPoolAddress = best.address;
+      loadDetailChart();
+    } else {
+      detailPoolAddress = null;
+      document.getElementById('detail-chart-status').textContent = 'No pool data available for a price chart.';
+      renderDetailChartEmpty();
+    }
+  } catch (err) {
+    document.getElementById('detail-error').textContent = 'Failed to load token detail: ' + err;
+  }
+}
+
+function renderDetailHeader(data) {
+  const memo = data.memo;
+  document.getElementById('detail-token-name').textContent = (memo.name && memo.name.value) || data.token_address;
+  document.getElementById('detail-token-symbol').textContent = (memo.symbol && memo.symbol.value) || '—';
+  const modeBadge = document.getElementById('detail-mode-badge');
+  const isLive = data.mode === 'live';
+  modeBadge.textContent = isLive ? 'LIVE' : 'SAMPLE';
+  modeBadge.className = 'mode-badge ' + (isLive ? 'mode-live' : 'mode-sample');
+  document.getElementById('detail-token-address').textContent = data.token_address;
+  document.getElementById('detail-copy-btn').setAttribute('data-copy', data.token_address);
+}
+
+function renderDetailStatSkeleton() {
+  const grid = document.getElementById('detail-stat-grid');
+  let html = '';
+  for (let i = 0; i < DETAIL_STAT_FIELDS.length; i++) {
+    html += '<div class="memo-card stat-card skeleton-card"><div class="skeleton-bar w60"></div><div class="skeleton-bar w90"></div><div class="skeleton-bar w40"></div></div>';
+  }
+  grid.innerHTML = html;
+}
+
+function renderDetailStatCards(memo) {
+  const grid = document.getElementById('detail-stat-grid');
+  grid.innerHTML = '';
+  DETAIL_STAT_FIELDS.forEach(([key, label]) => {
+    const field = memo[key];
+    const card = document.createElement('div');
+    card.className = 'memo-card stat-card';
+    const value = field ? fmtMemoValue(key, field.value) : 'n/a';
+    const source = field ? field.source : 'n/a';
+    card.innerHTML = `
+<div class="label">${label}</div>
+<div class="value" data-stat-key="${key}">${value}</div>
+<div class="source">source: ${source}</div>
+`;
+    grid.appendChild(card);
+  });
+  animateDetailStatCards(memo);
+}
+
+function animateDetailStatCards(memo) {
+  DETAIL_STAT_FIELDS.forEach(([key]) => {
+    const field = memo[key];
+    if (!field) return;
+    const num = Number(field.value);
+    if (field.value === null || field.value === undefined || typeof field.value === 'boolean' || Number.isNaN(num)) return;
+    const valueEl = document.querySelector('.value[data-stat-key="' + key + '"]');
+    if (!valueEl) return;
+    const duration = 700;
+    const start = performance.now();
+    function tick(now) {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      valueEl.textContent = fmtMemoValue(key, num * eased);
+      if (t < 1) requestAnimationFrame(tick);
+      else valueEl.textContent = fmtMemoValue(key, field.value);
+    }
+    requestAnimationFrame(tick);
+  });
+}
+
+function renderDetailPoolsTable(pools) {
+  const body = document.getElementById('detail-pools-body');
+  if (!pools || pools.length === 0) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="5" class="empty-state">No pools found for this token.</td></tr>';
+    return;
+  }
+  body.innerHTML = pools.map(p => `
+<tr>
+<td data-label="Pool"><strong>${p.name}</strong><div class="addr-row"><span class="addr-text">${p.address}</span><button class="copy-btn" type="button" data-copy="${p.address}" onclick="copyAddress(this)" title="Copy address">⧉</button></div></td>
+<td data-label="Liquidity">${fmtUsd(p.liquidity_usd)}</td>
+<td data-label="24h Volume">${fmtUsd(p.volume_24h_usd)}</td>
+<td data-label="Price">${fmtMemoValue('price_usd', p.price_usd)}</td>
+<td data-label="Age">${fmtHours(p.age_hours)}</td>
+</tr>
+`).join('');
+}
+
+function renderDetailScoutRisk(tokenAddress) {
+  const card = document.getElementById('detail-scout-risk-card');
+  const matches = (scoutData || []).filter(p => p.token_address === tokenAddress);
+  if (matches.length === 0) {
+    card.style.display = 'none';
+    card.innerHTML = '';
+    return;
+  }
+  const pool = matches.slice().sort((a, b) => (Number(b.liquidity_usd) || 0) - (Number(a.liquidity_usd) || 0))[0];
+  card.style.display = '';
+  card.innerHTML = `
+<div class="label">Scout risk</div>
+<div class="score-row"><span class="score">${fmtScore(pool.score)}</span><span class="verdict ${verdictClass(pool.verdict)}">${pool.verdict}</span></div>
+<ul class="reasons">${pool.reasons.map(r => '<li>' + r + '</li>').join('')}</ul>
+<div class="muted" style="margin-top:6px;">From Scout pool: ${pool.name}</div>
+`;
+}
+
+function setDetailRange(range, btnEl) {
+  detailCurrentRange = range;
+  document.querySelectorAll('#detail-range-group button').forEach(b => b.classList.remove('active'));
+  if (btnEl) btnEl.classList.add('active');
+  loadDetailChart();
+}
+
+async function loadDetailChart() {
+  const status = document.getElementById('detail-chart-status');
+  if (!detailPoolAddress) {
+    renderDetailChartEmpty();
+    return;
+  }
+  status.textContent = 'Loading…';
+  try {
+    const url = '/api/trends?addresses=' + encodeURIComponent(detailPoolAddress) + '&metric=price&range=' + encodeURIComponent(detailCurrentRange);
+    const res = await fetch(url);
+    const data = await res.json();
+    if (data.error || !data.series || data.series.length === 0) {
+      status.textContent = data.error ? ('Failed: ' + data.error) : 'No chart data available.';
+      renderDetailChartEmpty();
+      return;
+    }
+    const series = data.series[0];
+    status.textContent = series.mode === 'live' ? 'Live from CoinGecko' : 'SAMPLE data';
+    renderDetailChart(series);
+    renderDetailPctBadge(series);
+  } catch (err) {
+    status.textContent = 'Failed to load chart: ' + err;
+  }
+}
+
+function renderDetailPctBadge(series) {
+  const badge = document.getElementById('detail-pct-badge');
+  if (!series || series.pct_change === null || series.pct_change === undefined) {
+    badge.textContent = series && series.insufficient_history ? 'n/a — insufficient history' : 'n/a';
+    badge.className = 'pct-badge';
+    return;
+  }
+  const up = series.pct_change >= 0;
+  badge.textContent = (up ? '+' : '') + series.pct_change.toFixed(2) + '% (' + detailCurrentRange + ')';
+  badge.className = 'pct-badge ' + (up ? 'pct-up' : 'pct-down');
+}
+
+function renderDetailChart(series) {
+  const svg = document.getElementById('detail-chart');
+  const width = 960, height = 280;
+  const padding = { top: 20, right: 20, bottom: 26, left: 64 };
+  const points = (series.points || []).filter(p => p.value !== null && p.value !== undefined);
+  if (points.length < 2) {
+    renderDetailChartEmpty();
+    return;
+  }
+  const times = points.map(p => new Date(p.t).getTime());
+  const values = points.map(p => p.value);
+  let minV = Math.min(...values), maxV = Math.max(...values);
+  let minT = Math.min(...times), maxT = Math.max(...times);
+  if (minV === maxV) { const bump = Math.abs(minV) * 0.01 || 1; minV -= bump; maxV += bump; }
+  const padAmt = (maxV - minV) * 0.08;
+  minV -= padAmt; maxV += padAmt;
+  if (minT === maxT) { minT -= 1; maxT += 1; }
+  const plotW = width - padding.left - padding.right;
+  const plotH = height - padding.top - padding.bottom;
+  const xFor = t => padding.left + ((t - minT) / (maxT - minT)) * plotW;
+  const yFor = v => padding.top + plotH - ((v - minV) / (maxV - minV)) * plotH;
+  const parts = [];
+  const gridDivs = 4;
+  for (let i = 0; i <= gridDivs; i++) {
+    const v = minV + ((maxV - minV) * i) / gridDivs;
+    const y = yFor(v);
+    parts.push('<line x1="' + padding.left + '" y1="' + y.toFixed(1) + '" x2="' + (width - padding.right) + '" y2="' + y.toFixed(1) + '" stroke="#e7e3d6" stroke-width="1" />');
+    parts.push('<text x="' + (padding.left - 8) + '" y="' + (y + 4).toFixed(1) + '" fill="#726f63" font-size="11" text-anchor="end">' + fmtUsd(v) + '</text>');
+  }
+  const spanMs = maxT - minT;
+  const fmtAxisTime = t => {
+    const d = new Date(t);
+    if (spanMs <= 2 * 24 * 3600 * 1000) return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    return (d.getMonth() + 1) + '/' + d.getDate();
+  };
+  const vDivs = 4;
+  for (let i = 0; i <= vDivs; i++) {
+    const t = minT + (spanMs * i) / vDivs;
+    const x = xFor(t);
+    parts.push('<line x1="' + x.toFixed(1) + '" y1="' + padding.top + '" x2="' + x.toFixed(1) + '" y2="' + (height - padding.bottom) + '" stroke="#e7e3d6" stroke-width="1" />');
+    const anchor = i === 0 ? 'start' : (i === vDivs ? 'end' : 'middle');
+    parts.push('<text x="' + x.toFixed(1) + '" y="' + (height - 8) + '" fill="#726f63" font-size="11" text-anchor="' + anchor + '">' + fmtAxisTime(t) + '</text>');
+  }
+  const d = times.map((t, i) => (i === 0 ? 'M' : 'L') + xFor(t).toFixed(1) + ',' + yFor(values[i]).toFixed(1)).join(' ');
+  parts.push('<path d="' + d + '" fill="none" stroke="#d1382f" stroke-width="2.5" />');
+  const lastX = xFor(times[times.length - 1]);
+  const lastY = yFor(values[values.length - 1]);
+  parts.push('<circle cx="' + lastX.toFixed(1) + '" cy="' + lastY.toFixed(1) + '" r="3.5" fill="#d1382f" />');
+  parts.push('<g id="detail-crosshair"></g>');
+  svg.innerHTML = parts.join('');
+  lastDetailChartState = { times: times, values: values, minT: minT, maxT: maxT, xFor: xFor, yFor: yFor, padding: padding, plotW: plotW, plotH: plotH, firstValue: values[0] };
+  attachDetailChartHover();
+}
+
+function renderDetailChartEmpty() {
+  const svg = document.getElementById('detail-chart');
+  if (svg) svg.innerHTML = '<text x="480" y="140" fill="#726f63" font-size="13" text-anchor="middle">No chart data available.</text>';
+  lastDetailChartState = null;
+  const badge = document.getElementById('detail-pct-badge');
+  if (badge) { badge.textContent = '—'; badge.className = 'pct-badge'; }
+}
+
+function attachDetailChartHover() {
+  const svg = document.getElementById('detail-chart');
+  const wrap = document.getElementById('detail-chart-wrap');
+  const tooltip = document.getElementById('detail-chart-tooltip');
+  if (!svg || !lastDetailChartState) return;
+  svg.onmousemove = function(evt) {
+    const state = lastDetailChartState;
+    if (!state) return;
+    const rect = svg.getBoundingClientRect();
+    const scaleX = 960 / rect.width;
+    const mouseXpx = evt.clientX - rect.left;
+    let t = state.minT + ((mouseXpx * scaleX - state.padding.left) / state.plotW) * (state.maxT - state.minT);
+    t = Math.max(state.minT, Math.min(state.maxT, t));
+    let bestI = 0, bestDiff = Infinity;
+    state.times.forEach((st, i) => { const diff = Math.abs(st - t); if (diff < bestDiff) { bestDiff = diff; bestI = i; } });
+    const x = state.xFor(state.times[bestI]);
+    const y = state.yFor(state.values[bestI]);
+    const crosshairEl = document.getElementById('detail-crosshair');
+    if (crosshairEl) {
+      crosshairEl.innerHTML = '<line x1="' + x.toFixed(1) + '" y1="' + state.padding.top + '" x2="' + x.toFixed(1) + '" y2="' + (280 - state.padding.bottom) + '" stroke="#b7b19f" stroke-width="1" stroke-dasharray="4 3" />' +
+        '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="4" fill="#d1382f" stroke="#ffffff" stroke-width="1.5" />';
+    }
+    const value = state.values[bestI];
+    const pct = state.firstValue ? ((value - state.firstValue) / state.firstValue) * 100 : 0;
+    const timeLabel = new Date(state.times[bestI]).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    tooltip.innerHTML = '<div class="tt-time">' + timeLabel + '</div><div class="tt-row"><span class="tt-dot" style="background:#d1382f"></span><strong>' + fmtUsd(value) + '</strong><span>' + (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%</span></div>';
+    tooltip.classList.add('visible');
+    const wrapRect = wrap.getBoundingClientRect();
+    let left = mouseXpx + 16;
+    if (left + 220 > wrapRect.width) left = mouseXpx - 236;
+    tooltip.style.left = Math.max(4, left) + 'px';
+    tooltip.style.top = '14px';
+  };
+  svg.onmouseleave = function() {
+    const crosshairEl = document.getElementById('detail-crosshair');
+    if (crosshairEl) crosshairEl.innerHTML = '';
+    tooltip.classList.remove('visible');
+  };
+}
+
 </script>
 </body>
 </html>
@@ -1525,8 +2011,10 @@ async def api_diligence(token_address: str) -> JSONResponse:
     except CoinGeckoError:
         sample_memo = get_sample_token(token_address)
         if sample_memo is not None:
+            memo_with_pools = dict(sample_memo)
+            memo_with_pools["pools"] = get_sample_pools_for_token(token_address)
             return JSONResponse(
-                {"mode": "sample", "token_address": token_address, "memo": sample_memo}
+                {"mode": "sample", "token_address": token_address, "memo": memo_with_pools}
             )
         return JSONResponse(
             {
