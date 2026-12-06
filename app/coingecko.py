@@ -14,7 +14,8 @@ unexpected/empty response shape), callers fall back to the realistic
 built-in SAMPLE data below and the API response is labelled mode="sample".
 """
 from __future__ import annotations
-from datetime import datetime, timezone
+import random
+from datetime import datetime, timezone, timedelta
 from typing import Any, Optional
 import httpx
 
@@ -34,8 +35,18 @@ ENDPOINTS = {
     "token_info": f"/onchain/networks/{NETWORK}/tokens/{{address}}/info",
     "token_data": f"/onchain/networks/{NETWORK}/tokens/{{address}}",
     "token_pools": f"/onchain/networks/{NETWORK}/tokens/{{address}}/pools",
+    "pool_ohlcv": f"/onchain/networks/{NETWORK}/pools/{{pool_address}}/ohlcv/{{timeframe}}",
 }
 REQUEST_TIMEOUT_SECONDS = 10.0
+
+# Trends tab: one (timeframe, aggregate, limit) triple per selectable UI
+# range, chosen so aggregate * limit covers exactly the labelled span.
+RANGE_PARAMS: dict[str, dict[str, Any]] = {
+    "1H": {"timeframe": "minute", "aggregate": 1, "limit": 60},   # 60 x 1min = 1h
+    "24H": {"timeframe": "hour", "aggregate": 1, "limit": 24},    # 24 x 1h   = 24h
+    "7D": {"timeframe": "hour", "aggregate": 4, "limit": 42},     # 42 x 4h   = 7d
+    "30D": {"timeframe": "day", "aggregate": 1, "limit": 30},     # 30 x 1d   = 30d
+}
 
 
 # ---------------------------------------------------------------------------
@@ -162,6 +173,44 @@ async def fetch_pools_live() -> list[dict]:
     if not pools:
         raise CoinGeckoError("CoinGecko returned no pools for solana new_pools/trending_pools")
     return list(pools.values())
+
+
+async def fetch_pool_ohlcv_live(pool_address: str, timeframe: str, aggregate: int, limit: int) -> list[dict]:
+    """Fetch one pool's OHLCV candles for the Trends tab.
+    Returns oldest-first: [{"t": iso8601 UTC str, "o": float, "h": float,
+    "l": float, "c": float, "v": float}, ...]. Raises CoinGeckoError if the
+    call fails or the response shape is unexpected. An empty list (not an
+    error) is a valid result for a pool with no OHLCV history yet.
+    """
+    path = ENDPOINTS["pool_ohlcv"].format(pool_address=pool_address, timeframe=timeframe)
+    path = f"{path}?aggregate={aggregate}&limit={limit}&currency=usd"
+    payload = await _get(path)
+    data = payload.get("data")
+    attributes = data.get("attributes", {}) if isinstance(data, dict) else {}
+    ohlcv_list = attributes.get("ohlcv_list", []) if isinstance(attributes, dict) else []
+    candles: list[dict] = []
+    for row in ohlcv_list:
+        if not isinstance(row, (list, tuple)) or len(row) < 6:
+            continue
+        raw_ts, o, h, l, c, v = row[0], row[1], row[2], row[3], row[4], row[5]
+        try:
+            ts_iso = datetime.fromtimestamp(float(raw_ts), tz=timezone.utc).isoformat()
+        except (TypeError, ValueError, OSError):
+            continue
+        candles.append(
+            {
+                "t": ts_iso,
+                "o": _to_float(o),
+                "h": _to_float(h),
+                "l": _to_float(l),
+                "c": _to_float(c),
+                "v": _to_float(v),
+            }
+        )
+    # CoinGecko returns newest-first; the Trends tab wants oldest-first so the
+    # chart and % change calculations read left-to-right in time order.
+    candles.sort(key=lambda row: row["t"])
+    return candles
 
 
 async def fetch_token_diligence_live(address: str) -> dict:
@@ -335,3 +384,73 @@ def get_sample_token(address: str) -> Optional[dict]:
 
 def list_sample_token_addresses() -> list[str]:
     return list(SAMPLE_TOKENS.keys())
+
+
+# ---------------------------------------------------------------------------
+# SAMPLE OHLCV — deterministic synthetic candles for the Trends tab, used
+# whenever a live OHLCV call fails or is unavailable. Shaped identically to
+# fetch_pool_ohlcv_live's output so main.py's series builder treats live and
+# sample candles the same way.
+# ---------------------------------------------------------------------------
+def _hours_per_candle(range_key: str) -> float:
+    """Hours spanned by one candle for a Trends range, derived from
+    RANGE_PARAMS so sample data lines up with the same limit as live calls.
+    """
+    params = RANGE_PARAMS[range_key]
+    timeframe = params["timeframe"]
+    aggregate = params["aggregate"]
+    if timeframe == "minute":
+        return aggregate / 60.0
+    if timeframe == "hour":
+        return float(aggregate)
+    return aggregate * 24.0  # "day"
+
+
+def get_sample_ohlcv(pool_address: str, range_key: str) -> list[dict]:
+    """Deterministic synthetic OHLCV candles for one SAMPLE pool, seeded off
+    (pool_address, range_key) so repeated calls are stable within a session.
+    The synthetic price walk is anchored so its last close equals the pool's
+    current sample price_usd (i.e. "now" = the end of the range). Volume per
+    candle is derived from the pool's sample 24h volume, scaled down to the
+    fraction of a day each candle actually spans — it is a per-interval
+    figure, not a rolling 24h total, same as the live OHLCV volume field.
+    """
+    pool = next((p for p in SAMPLE_POOLS if p["address"] == pool_address), None)
+    if pool is None or range_key not in RANGE_PARAMS:
+        return []
+    limit = RANGE_PARAMS[range_key]["limit"]
+    hours_per_candle = _hours_per_candle(range_key)
+    rng = random.Random(f"{pool_address}:{range_key}:ohlcv")
+
+    current_price = pool.get("price_usd") or 0.0001
+    current_volume_24h = pool.get("volume_24h_usd") or 0.0
+    volume_per_candle_base = current_volume_24h * (hours_per_candle / 24.0)
+
+    # Multiplicative random walk, rescaled so the LAST close lands exactly on
+    # current_price (the pool's "now" value, matching what Scout shows).
+    multipliers = [1.0]
+    for _ in range(limit - 1):
+        multipliers.append(multipliers[-1] * (1 + rng.uniform(-0.035, 0.04)))
+    scale = (current_price / multipliers[-1]) if multipliers[-1] else current_price
+    closes = [m * scale for m in multipliers]
+
+    now = datetime.now(timezone.utc)
+    candles: list[dict] = []
+    for i in range(limit):
+        close = closes[i]
+        open_ = closes[i - 1] if i > 0 else close * rng.uniform(0.995, 1.005)
+        high = max(open_, close) * rng.uniform(1.0, 1.02)
+        low = min(open_, close) * rng.uniform(0.98, 1.0)
+        volume = max(0.0, volume_per_candle_base * rng.uniform(0.3, 1.9))
+        timestamp = now - timedelta(hours=hours_per_candle * (limit - 1 - i))
+        candles.append(
+            {
+                "t": timestamp.isoformat(),
+                "o": open_,
+                "h": high,
+                "l": low,
+                "c": close,
+                "v": volume,
+            }
+        )
+    return candles
