@@ -166,8 +166,10 @@ border-radius: 8px;
 padding: 14px;
 }
 .memo-card .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
-.memo-card .value { font-size: 18px; font-weight: 600; margin: 6px 0; word-break: break-all; }
-.memo-card .source { color: var(--muted); font-size: 11px; }
+.memo-card .value { font-size: 18px; font-weight: 600; margin: 6px 0; overflow-wrap: anywhere; }
+.memo-card .value.small { font-size: 13px; font-weight: 400; line-height: 1.5; }
+.memo-card .source { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.memo-card.wide { grid-column: 1 / -1; }
 #diligence-error { color: var(--danger); margin-top: 12px; }
 footer {
 padding: 20px 28px;
@@ -250,6 +252,19 @@ if (num < 1) return Math.round(num * 60) + 'm';
 if (num < 48) return num.toFixed(1) + 'h';
 return (num / 24).toFixed(1) + 'd';
 }
+function fmtMemoValue(key, value) {
+if (value === null || value === undefined) return 'n/a';
+if (Array.isArray(value)) return value.join(', ');
+if (typeof value === 'boolean' || typeof value === 'object') return String(value);
+const num = Number(value);
+if (Number.isNaN(num)) return String(value);
+if (key === 'price_usd') return '$' + Number(num.toPrecision(4)).toString();
+if (key.endsWith('_usd')) return fmtUsd(num);
+if (key === 'gt_score') return num.toFixed(2);
+if (key === 'pool_age_hours') return fmtHours(num);
+if (!Number.isInteger(num)) return num.toLocaleString(undefined, {maximumFractionDigits: 2});
+return num.toLocaleString();
+}
 function verdictClass(verdict) {
 if (verdict === 'Worth a look') return 'worth';
 if (verdict === 'Speculative') return 'speculative';
@@ -310,12 +325,12 @@ Object.entries(data.memo).forEach(([key, field]) => {
 const card = document.createElement('div');
 card.className = 'memo-card';
 const label = key.replace(/_/g, ' ');
-let value = field.value;
-if (Array.isArray(value)) value = value.join(', ');
-if (value === null || value === undefined) value = 'n/a';
+const value = fmtMemoValue(key, field.value);
+const isDesc = key === 'description';
+if (isDesc) card.classList.add('wide');
 card.innerHTML = `
 <div class="label">${label}</div>
-<div class="value">${value}</div>
+<div class="value${isDesc ? ' small' : ''}">${value}</div>
 <div class="source">source: ${field.source}</div>
 `;
 body.appendChild(card);
