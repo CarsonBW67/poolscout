@@ -121,11 +121,17 @@ can't be resolved
 
 ## Screenshots
 
-_Add 2-4 screenshots here before submitting:_
-1. `screenshots/scout-live.png` — Scout tab with live or sample pools
-2. `screenshots/scout-reasons.png` — a pool's risk reasons expanded
-3. `screenshots/diligence-memo.png` — a Diligence memo with sources shown
-4. `screenshots/sample-banner.png` — the SAMPLE DATA banner
+**Scout tab — live CoinGecko pools with scores, verdicts and risk reasons:**
+
+![Scout tab with live pools](screenshots/scout-live.png)
+
+**Pool detail — score, verdict and the transparent scoring reasons:**
+
+![Pool risk reasons](screenshots/scout-reasons.png)
+
+**Diligence memo — Bonk (live data, every figure sourced from CoinGecko):**
+
+![Diligence memo for Bonk](screenshots/diligence-memo.png)
 
 ## Project layout
 
