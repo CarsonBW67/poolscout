@@ -232,7 +232,7 @@ color: #fff8f6;
 border-color: var(--red);
 }
 main { padding: 24px 24px 72px; }
-.tab-content { display: none; opacity: 0; }
+.tab-content { display: none; }
 .tab-content.active { display: block; animation: tabIn 0.38s var(--ease); }
 @keyframes tabIn {
 from { opacity: 0; transform: translateY(6px); }
@@ -1119,20 +1119,23 @@ return TRENDS_COLORS[(idx >= 0 ? idx : 0) % TRENDS_COLORS.length];
 
 function renderTrendsLegend(series) {
 const wrap = document.getElementById('trends-chart-legend');
-if (!series || series.length === 0) {
 wrap.innerHTML = '';
-return;
-}
-wrap.innerHTML = series.map(s => {
+if (!series || series.length === 0) return;
+series.forEach(s => {
 const color = colorForAddress(s.address, series);
-const hasHistory = s.points && s.points.length >= 2;
-const dimStyle = hasHistory ? '' : ' style="opacity:0.5;"';
-const badge = s.mode === 'sample' ? 'SAMPLE' : 'live';
-const name = s.name || s.address;
-const hiddenCls = trendsHiddenSeries.has(s.address) ? ' is-hidden' : '';
-const activeCls = trendsActiveSeries === s.address ? ' is-active' : '';
-return '<span class="trends-legend-item' + hiddenCls + activeCls + '"' + dimStyle + ' onclick="toggleSeriesVisibility(\'' + s.address + '\')" onmouseenter="highlightSeries(\'' + s.address + '\')" onmouseleave="clearHighlight()"><span class="trends-legend-dot" style="background:' + color + '"></span>' + name + ' (' + badge + ')</span>';
-}).join('');
+const item = document.createElement('span');
+item.className = 'trends-legend-item' + (trendsHiddenSeries.has(s.address) ? ' is-hidden' : '') + (trendsActiveSeries === s.address ? ' is-active' : '');
+if (!(s.points && s.points.length >= 2)) item.style.opacity = '0.5';
+item.addEventListener('click', () => toggleSeriesVisibility(s.address));
+item.addEventListener('mouseenter', () => highlightSeries(s.address));
+item.addEventListener('mouseleave', () => clearHighlight());
+const dot = document.createElement('span');
+dot.className = 'trends-legend-dot';
+dot.style.background = color;
+item.appendChild(dot);
+item.appendChild(document.createTextNode((s.name || s.address) + ' (' + (s.mode === 'sample' ? 'SAMPLE' : 'live') + ')'));
+wrap.appendChild(item);
+});
 }
 
 function toggleSeriesVisibility(address) {
