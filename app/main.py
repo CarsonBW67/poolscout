@@ -9,10 +9,15 @@ served directly by FastAPI — no build step, no separate static files.
 from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
+import asyncio
+
 from app.coingecko import (
+    RANGE_PARAMS,
     CoinGeckoError,
+    fetch_pool_ohlcv_live,
     fetch_pools_live,
     fetch_token_diligence_live,
+    get_sample_ohlcv,
     get_sample_pools,
     get_sample_token,
     list_sample_token_addresses,
@@ -22,7 +27,7 @@ from app.scoring import score_pool
 app = FastAPI(title="PoolScout")
 
 # ---------------------------------------------------------------------------
-# Frontend — single-page app, dark UI, two tabs (Scout / Diligence).
+# Frontend — single-page app, dark UI, three tabs (Scout / Diligence / Trends).
 # ---------------------------------------------------------------------------
 INDEX_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -350,6 +355,68 @@ min-width: 0;
 .memo-card .value.small { font-size: 13px; font-weight: 400; line-height: 1.6; color: var(--text); }
 .memo-card .source { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; word-break: break-all; }
 .memo-card.wide { grid-column: 1 / -1; }
+/* ---------- trends ---------- */
+select.trends-select {
+background: var(--panel);
+border: 1px solid var(--border);
+color: var(--text);
+padding: 10px 12px;
+border-radius: 8px;
+font-size: 13px;
+}
+.trends-pool-picker { padding: 14px 16px; margin-bottom: 18px; }
+.trends-pool-picker-header {
+display: flex;
+align-items: center;
+justify-content: space-between;
+margin-bottom: 10px;
+}
+.trends-pool-picker-header .label {
+color: var(--muted);
+font-size: 11px;
+text-transform: uppercase;
+letter-spacing: 0.04em;
+}
+#trends-pool-list { display: flex; flex-wrap: wrap; }
+.trends-pool-label {
+display: inline-flex;
+align-items: center;
+gap: 6px;
+margin: 0 14px 10px 0;
+font-size: 13px;
+color: var(--text);
+cursor: pointer;
+}
+.trends-pool-label input[type="checkbox"] { accent-color: var(--red); cursor: pointer; }
+#trends-liquidity-strip {
+display: flex;
+flex-wrap: wrap;
+gap: 12px;
+margin-bottom: 18px;
+}
+.trends-liquidity-card {
+background: var(--panel);
+border: 1px solid var(--border);
+border-radius: 10px;
+padding: 12px 14px;
+box-shadow: var(--shadow);
+min-width: 170px;
+}
+.trends-liquidity-card .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+.trends-liquidity-card .value { font-size: 15px; font-weight: 700; margin: 6px 0 4px; }
+.trends-liquidity-card .note { color: var(--muted); font-size: 10.5px; line-height: 1.4; }
+.trends-chart-card { padding: 16px; margin-bottom: 4px; }
+#trends-chart-legend {
+display: flex;
+flex-wrap: wrap;
+gap: 12px;
+margin: 10px 2px 18px;
+}
+.trends-legend-item { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text); }
+.trends-legend-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.trends-table-card { margin-bottom: 18px; }
+#trends-insights .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+#trends-insights-list { margin: 10px 0 0; padding-left: 18px; color: var(--text); font-size: 13px; line-height: 1.7; }
 
 footer {
 padding: 24px 24px;
@@ -417,6 +484,7 @@ input[type="text"] { width: 100%; }
 <nav class="tabs">
 <button id="tab-btn-scout" class="active" onclick="showTab('scout')">Scout</button>
 <button id="tab-btn-diligence" onclick="showTab('diligence')">Diligence</button>
+<button id="tab-btn-trends" onclick="showTab('trends')">Trends</button>
 </nav>
 <main>
 <div class="page" style="padding:0;">
@@ -458,6 +526,49 @@ input[type="text"] { width: 100%; }
 <div id="diligence-error"></div>
 <div id="diligence-body"></div>
 </section>
+<section id="tab-trends" class="tab-content">
+<div class="toolbar">
+<div class="filter-group" id="trends-range-group">
+<button class="active" data-range="1H" onclick="setTrendsRange('1H', this)">1H</button>
+<button data-range="24H" onclick="setTrendsRange('24H', this)">24H</button>
+<button data-range="7D" onclick="setTrendsRange('7D', this)">7D</button>
+<button data-range="30D" onclick="setTrendsRange('30D', this)">30D</button>
+</div>
+</div>
+<div class="toolbar">
+<label class="muted" for="trends-metric-select">Metric</label>
+<select id="trends-metric-select" class="trends-select" onchange="onTrendsMetricChange()">
+<option value="price">Price</option>
+<option value="volume">24h Volume (per interval)</option>
+</select>
+<button class="primary" id="trends-compare-btn" onclick="loadTrends()">Compare</button>
+<span class="muted" id="trends-status">Pick up to 8 pools, then Compare.</span>
+</div>
+<div class="table-wrap trends-pool-picker" id="trends-pool-picker-wrap">
+<div class="trends-pool-picker-header">
+<span class="label">Select pools (max 8)</span>
+<button class="copy-btn" type="button" onclick="toggleAllTrendsPools()">Select all</button>
+</div>
+<div id="trends-pool-list" class="muted">Load the Scout tab first to populate pools.</div>
+</div>
+<div id="trends-liquidity-strip"></div>
+<div class="table-wrap trends-chart-card">
+<svg id="trends-chart" width="100%" height="320" viewBox="0 0 960 320" preserveAspectRatio="none"></svg>
+</div>
+<div id="trends-chart-legend"></div>
+<div class="table-wrap trends-table-card">
+<table>
+<thead>
+<tr><th>Pool</th><th>Start</th><th>End</th><th>% Change</th><th>High</th><th>Low</th><th>Source</th></tr>
+</thead>
+<tbody id="trends-table-body"></tbody>
+</table>
+</div>
+<div class="memo-card wide" id="trends-insights">
+<div class="label">What this suggests</div>
+<ul id="trends-insights-list"><li>Pick one or more pools and hit Compare to see observations here.</li></ul>
+</div>
+</section>
 </div>
 </main>
 <footer>
@@ -468,6 +579,10 @@ Every figure above is sourced live from CoinGecko's onchain API, or clearly mark
 let scoutData = [];
 let scoutSort = { field: null, dir: 1 };
 let scoutFilter = 'all';
+let trendsSelectedRange = '1H';
+let trendsSelectedPools = new Set();
+const TRENDS_MAX_POOLS = 8;
+const TRENDS_COLORS = ['#e8463f', '#e8b23d', '#4ad9a8', '#5aa9e6', '#c17fe0', '#ff8c42', '#7fd1b9', '#e65a9d'];
 
 function showTab(name) {
 document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
@@ -655,6 +770,7 @@ status.textContent = data.mode === 'live'
 : 'SAMPLE data · ' + data.pools.length + ' pools';
 scoutData = data.pools;
 renderScoutTable();
+renderTrendsPoolPicker();
 } catch (err) {
 status.textContent = 'Failed to load scout data.';
 body.innerHTML = '<tr class="empty-row"><td colspan="8" class="empty-state"><span class="big-icon">⚠️</span>Could not reach the PoolScout backend. ' + err + '</td></tr>';
@@ -712,6 +828,259 @@ body.innerHTML = '';
 errorEl.textContent = 'Failed to load diligence memo: ' + err;
 }
 }
+// ---------------------------------------------------------------------------
+// Trends tab — pool picker, range/metric controls, SVG chart, comparison
+// table, and rule-based "What this suggests" observations.
+// ---------------------------------------------------------------------------
+function renderTrendsPoolPicker() {
+const container = document.getElementById('trends-pool-list');
+if (!scoutData || scoutData.length === 0) {
+container.innerHTML = '<span class="muted">No pools available — refresh the Scout tab first.</span>';
+return;
+}
+const validAddresses = new Set(scoutData.map(p => p.address));
+Array.from(trendsSelectedPools).forEach(addr => { if (!validAddresses.has(addr)) trendsSelectedPools.delete(addr); });
+container.innerHTML = scoutData.map(pool => {
+const checked = trendsSelectedPools.has(pool.address) ? 'checked' : '';
+return '<label class="trends-pool-label"><input type="checkbox" value="' + pool.address + '" ' + checked + ' onchange="onTrendsPoolToggle(this)">' + pool.name + '</label>';
+}).join('');
+renderTrendsLiquidityStrip();
+}
+
+function onTrendsPoolToggle(checkbox) {
+const address = checkbox.value;
+if (checkbox.checked) {
+if (trendsSelectedPools.size >= TRENDS_MAX_POOLS) {
+checkbox.checked = false;
+document.getElementById('trends-status').textContent = 'You can compare up to ' + TRENDS_MAX_POOLS + ' pools at a time.';
+return;
+}
+trendsSelectedPools.add(address);
+} else {
+trendsSelectedPools.delete(address);
+}
+renderTrendsLiquidityStrip();
+}
+
+function toggleAllTrendsPools() {
+const allSelected = scoutData.length > 0 && scoutData.every(p => trendsSelectedPools.has(p.address));
+trendsSelectedPools.clear();
+if (!allSelected) {
+scoutData.slice(0, TRENDS_MAX_POOLS).forEach(p => trendsSelectedPools.add(p.address));
+if (scoutData.length > TRENDS_MAX_POOLS) {
+document.getElementById('trends-status').textContent = 'Only the first ' + TRENDS_MAX_POOLS + ' pools were selected.';
+}
+}
+renderTrendsPoolPicker();
+}
+
+function setTrendsRange(range, btnEl) {
+trendsSelectedRange = range;
+document.querySelectorAll('#trends-range-group button').forEach(b => b.classList.remove('active'));
+if (btnEl) btnEl.classList.add('active');
+}
+
+function onTrendsMetricChange() {
+// No-op hook: the comparison only (re)runs when the user clicks Compare,
+// so switching metric doesn't fire a request on every keystroke/click.
+}
+
+function renderTrendsLiquidityStrip() {
+const strip = document.getElementById('trends-liquidity-strip');
+const selected = scoutData.filter(p => trendsSelectedPools.has(p.address));
+if (selected.length === 0) {
+strip.innerHTML = '';
+return;
+}
+strip.innerHTML = selected.map(p => (
+'<div class="trends-liquidity-card">' +
+'<div class="label">' + p.name + '</div>' +
+'<div class="value">' + fmtUsd(p.liquidity_usd) + '</div>' +
+'<div class="note">Current liquidity — not a trend. CoinGecko’s OHLCV endpoint has no historical reserve data.</div>' +
+'</div>'
+)).join('');
+}
+
+function colorForAddress(address, series) {
+const idx = series.findIndex(s => s.address === address);
+return TRENDS_COLORS[(idx >= 0 ? idx : 0) % TRENDS_COLORS.length];
+}
+
+function renderTrendsLegend(series) {
+const wrap = document.getElementById('trends-chart-legend');
+if (!series || series.length === 0) {
+wrap.innerHTML = '';
+return;
+}
+wrap.innerHTML = series.map(s => {
+const color = colorForAddress(s.address, series);
+const hasHistory = s.points && s.points.length >= 2;
+const dimStyle = hasHistory ? '' : ' style="opacity:0.5;"';
+const badge = s.mode === 'sample' ? 'SAMPLE' : 'live';
+const name = s.name || s.address;
+return '<span class="trends-legend-item"' + dimStyle + '><span class="trends-legend-dot" style="background:' + color + '"></span>' + name + ' <span class="muted">(' + badge + ')</span></span>';
+}).join('');
+}
+
+function renderTrendsChart(series) {
+const svg = document.getElementById('trends-chart');
+const width = 960, height = 320;
+const padding = { top: 20, right: 16, bottom: 10, left: 54 };
+const plottable = series.filter(s => s.points && s.points.length >= 2);
+if (plottable.length === 0) {
+svg.innerHTML = '<text x="' + (width / 2) + '" y="' + (height / 2) + '" fill="#94939c" font-size="13" text-anchor="middle">Not enough history to chart (need at least 2 points per pool).</text>';
+renderTrendsLegend(series);
+return;
+}
+const normalized = plottable.map(s => {
+const base = s.points[0].value;
+const times = s.points.map(p => new Date(p.t).getTime());
+const pct = s.points.map(p => (base ? ((p.value - base) / base) * 100 : 0));
+return { address: s.address, times: times, pct: pct };
+});
+let minPct = 0, maxPct = 0, minT = Infinity, maxT = -Infinity;
+normalized.forEach(s => {
+s.pct.forEach(v => { if (v < minPct) minPct = v; if (v > maxPct) maxPct = v; });
+s.times.forEach(t => { if (t < minT) minT = t; if (t > maxT) maxT = t; });
+});
+if (minPct === maxPct) { minPct -= 1; maxPct += 1; }
+const padAmt = (maxPct - minPct) * 0.1;
+minPct -= padAmt; maxPct += padAmt;
+if (minT === maxT) { minT -= 1; maxT += 1; }
+const plotW = width - padding.left - padding.right;
+const plotH = height - padding.top - padding.bottom;
+const xFor = t => padding.left + ((t - minT) / (maxT - minT)) * plotW;
+const yFor = v => padding.top + plotH - ((v - minPct) / (maxPct - minPct)) * plotH;
+const parts = [];
+const zeroY = yFor(0);
+parts.push('<line x1="' + padding.left + '" y1="' + zeroY.toFixed(1) + '" x2="' + (width - padding.right) + '" y2="' + zeroY.toFixed(1) + '" stroke="#2d2d32" stroke-width="1" />');
+parts.push('<text x="' + (padding.left - 8) + '" y="' + (zeroY + 4).toFixed(1) + '" fill="#94939c" font-size="11" text-anchor="end">0%</text>');
+parts.push('<text x="' + (padding.left - 8) + '" y="' + (yFor(maxPct) + 4).toFixed(1) + '" fill="#94939c" font-size="11" text-anchor="end">' + maxPct.toFixed(1) + '%</text>');
+parts.push('<text x="' + (padding.left - 8) + '" y="' + (yFor(minPct) + 4).toFixed(1) + '" fill="#94939c" font-size="11" text-anchor="end">' + minPct.toFixed(1) + '%</text>');
+normalized.forEach(s => {
+const color = colorForAddress(s.address, series);
+const d = s.times.map((t, i) => (i === 0 ? 'M' : 'L') + xFor(t).toFixed(1) + ',' + yFor(s.pct[i]).toFixed(1)).join(' ');
+parts.push('<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />');
+const lastIdx = s.times.length - 1;
+parts.push('<circle cx="' + xFor(s.times[lastIdx]).toFixed(1) + '" cy="' + yFor(s.pct[lastIdx]).toFixed(1) + '" r="3.5" fill="' + color + '" />');
+});
+svg.innerHTML = parts.join('');
+renderTrendsLegend(series);
+}
+
+function renderTrendsTable(series, metric) {
+const body = document.getElementById('trends-table-body');
+if (!series || series.length === 0) {
+body.innerHTML = '<tr class="empty-row"><td colspan="7" class="empty-state">No data.</td></tr>';
+return;
+}
+body.innerHTML = series.map(s => {
+const pctText = (s.pct_change === null || s.pct_change === undefined)
+? (s.insufficient_history ? 'n/a — insufficient history' : 'n/a')
+: (s.pct_change >= 0 ? '+' : '') + s.pct_change.toFixed(2) + '%';
+const sourceBadge = s.mode === 'sample' ? 'SAMPLE' : 'live';
+return '<tr>' +
+'<td data-label="Pool"><strong>' + (s.name || s.address) + '</strong></td>' +
+'<td data-label="Start">' + fmtUsd(s.start) + '</td>' +
+'<td data-label="End">' + fmtUsd(s.end) + '</td>' +
+'<td data-label="% Change">' + pctText + '</td>' +
+'<td data-label="High">' + fmtUsd(s.high) + '</td>' +
+'<td data-label="Low">' + fmtUsd(s.low) + '</td>' +
+'<td data-label="Source" class="muted">' + sourceBadge + '</td>' +
+'</tr>';
+}).join('');
+}
+
+function renderTrendsInsights(series, metric) {
+const list = document.getElementById('trends-insights-list');
+if (!series || series.length === 0) {
+list.innerHTML = '<li>Pick one or more pools and hit Compare to see observations here.</li>';
+return;
+}
+const liquidityByAddress = {};
+scoutData.forEach(p => { liquidityByAddress[p.address] = p.liquidity_usd; });
+const metricLabel = metric === 'price' ? 'price' : 'volume per interval';
+const withHistory = series.filter(s => !s.insufficient_history && s.pct_change !== null && s.pct_change !== undefined);
+const noHistory = series.filter(s => s.insufficient_history);
+const observations = [];
+withHistory.forEach(s => {
+const liquidity = liquidityByAddress[s.address];
+if (Math.abs(s.pct_change) >= 20 && liquidity !== undefined && liquidity !== null && liquidity < 10000) {
+const dir = s.pct_change > 0 ? 'up' : 'down';
+observations.push((s.name || s.address) + ' moved ' + dir + ' ' + Math.abs(s.pct_change).toFixed(0) + '% over ' + trendsSelectedRange + ' while sitting on only ' + fmtUsd(liquidity) + ' liquidity — thin liquidity can exaggerate moves, so treat this as a caution flag, not a signal.');
+}
+});
+if (withHistory.length >= 2) {
+const up = withHistory.filter(s => s.pct_change > 0).length;
+const down = withHistory.filter(s => s.pct_change < 0).length;
+if (up === withHistory.length) {
+observations.push('All ' + withHistory.length + ' pools with enough history are trending up in ' + metricLabel + ' over ' + trendsSelectedRange + '.');
+} else if (down === withHistory.length) {
+observations.push('All ' + withHistory.length + ' pools with enough history are trending down in ' + metricLabel + ' over ' + trendsSelectedRange + '.');
+}
+}
+if (metric === 'volume') {
+withHistory.forEach(s => {
+const liquidity = liquidityByAddress[s.address];
+if (s.pct_change >= 50 && liquidity !== undefined && liquidity !== null && liquidity >= 50000) {
+observations.push((s.name || s.address) + '’s volume per interval rose ' + s.pct_change.toFixed(0) + '% over ' + trendsSelectedRange + ' with ' + fmtUsd(liquidity) + ' liquidity behind it — rising activity on a liquid pool is healthier than a thin-pool spike.');
+} else if (s.pct_change <= -50) {
+observations.push((s.name || s.address) + '’s volume per interval fell ' + Math.abs(s.pct_change).toFixed(0) + '% over ' + trendsSelectedRange + '.');
+}
+});
+}
+if (noHistory.length > 0) {
+const names = noHistory.map(s => s.name || s.address).join(', ');
+observations.push(names + ' ' + (noHistory.length === 1 ? 'has' : 'have') + ' too little OHLCV history to compare — brand-new pools often have only a few candles, if any.');
+}
+const sampleCount = series.filter(s => s.mode === 'sample').length;
+if (sampleCount === series.length) {
+observations.push('Every series shown here is SAMPLE data — add a live CoinGecko key to see real market history.');
+} else if (sampleCount > 0) {
+observations.push(sampleCount + ' of ' + series.length + ' series fell back to SAMPLE data (live OHLCV unavailable for those pools).');
+}
+if (observations.length === 0) {
+observations.push('No strong signals in ' + metricLabel + ' across the selected pools over ' + trendsSelectedRange + '.');
+}
+if (observations.length === 1) {
+observations.push('Remember: liquidity above is a current snapshot only, not a trend — CoinGecko’s OHLCV endpoint has no historical reserve data.');
+}
+list.innerHTML = observations.slice(0, 4).map(o => '<li>' + o + '</li>').join('');
+}
+
+async function loadTrends() {
+const status = document.getElementById('trends-status');
+const addresses = Array.from(trendsSelectedPools);
+if (addresses.length === 0) {
+status.textContent = 'Select at least one pool first.';
+return;
+}
+const metric = document.getElementById('trends-metric-select').value;
+status.textContent = 'Loading…';
+document.getElementById('trends-table-body').innerHTML = '<tr class="skeleton-row"><td colspan="7"><div class="skeleton-bar"></div></td></tr>';
+try {
+const url = '/api/trends?addresses=' + encodeURIComponent(addresses.join(',')) + '&metric=' + encodeURIComponent(metric) + '&range=' + encodeURIComponent(trendsSelectedRange);
+const res = await fetch(url);
+const data = await res.json();
+if (data.error) {
+status.textContent = 'Failed: ' + data.error;
+document.getElementById('trends-table-body').innerHTML = '';
+renderTrendsChart([]);
+renderTrendsInsights([], metric);
+return;
+}
+const nameByAddress = {};
+scoutData.forEach(p => { nameByAddress[p.address] = p.name; });
+const series = data.series.map(s => Object.assign({}, s, { name: nameByAddress[s.address] || s.address }));
+const liveCount = series.filter(s => s.mode === 'live').length;
+status.textContent = series.length + ' pool(s) · ' + liveCount + ' live, ' + (series.length - liveCount) + ' sample.';
+renderTrendsChart(series);
+renderTrendsTable(series, metric);
+renderTrendsInsights(series, metric);
+} catch (err) {
+status.textContent = 'Failed to load trends: ' + err;
+}
+}
 loadScout();
 </script>
 </body>
@@ -760,6 +1129,84 @@ async def api_diligence(token_address: str) -> JSONResponse:
             },
             status_code=404,
         )
+
+
+def _series_from_candles(address: str, metric: str, mode: str, candles: list[dict]) -> dict:
+    """Turn one pool's oldest-first OHLCV candles into a Trends series: the
+    chosen metric's value per candle plus start/end/% change/high/low.
+    Handles 0-candle pools (brand new, no history yet) and 1-candle pools
+    (one data point, no range to compare) without raising.
+    """
+    field = "c" if metric == "price" else "v"
+    points = [
+        {"t": candle["t"], "value": candle.get(field)}
+        for candle in candles
+        if candle.get(field) is not None
+    ]
+    if not points:
+        return {
+            "address": address,
+            "mode": mode,
+            "points": [],
+            "start": None,
+            "end": None,
+            "pct_change": None,
+            "high": None,
+            "low": None,
+            "insufficient_history": True,
+        }
+    values = [p["value"] for p in points]
+    start, end = values[0], values[-1]
+    pct_change = ((end - start) / start) * 100 if len(points) > 1 and start else None
+    return {
+        "address": address,
+        "mode": mode,
+        "points": points,
+        "start": start,
+        "end": end,
+        "pct_change": pct_change,
+        "high": max(values),
+        "low": min(values),
+        "insufficient_history": len(points) <= 1,
+        }
+
+
+@app.get("/api/trends")
+async def api_trends(addresses: str, metric: str, range: str) -> JSONResponse:
+    if metric not in ("price", "volume"):
+        return JSONResponse(
+            {"error": f"Unsupported metric '{metric}'. Use 'price' or 'volume'."}, status_code=400
+        )
+    if range not in RANGE_PARAMS:
+        return JSONResponse(
+            {"error": f"Unsupported range '{range}'. Use one of {list(RANGE_PARAMS)}."}, status_code=400
+        )
+    pool_addresses = [a.strip() for a in addresses.split(",") if a.strip()]
+    if not pool_addresses:
+        return JSONResponse({"error": "No pool addresses supplied."}, status_code=400)
+    # Defensive cap mirroring the UI's own 8-pool limit on the checkbox list.
+    pool_addresses = pool_addresses[:8]
+    params = RANGE_PARAMS[range]
+
+    async def build_series(address: str) -> dict:
+        try:
+            candles = await fetch_pool_ohlcv_live(
+                address, params["timeframe"], params["aggregate"], params["limit"]
+            )
+            if not candles:
+                # A pool can legitimately have zero candles (brand new, no
+                # trades yet) without CoinGecko ever returning an error -
+                # fall back to sample so the row still shows something,
+                # tagged "sample" to stay honest about where it came from.
+                raise CoinGeckoError(f"No OHLCV candles for {address}")
+            mode = "live"
+        except CoinGeckoError:
+            candles = get_sample_ohlcv(address, range)
+            mode = "sample"
+        return _series_from_candles(address, metric, mode, candles)
+
+    results = await asyncio.gather(*(build_series(address) for address in pool_addresses))
+    return JSONResponse({"metric": metric, "range": range, "series": results})
 
 
 @app.get("/", response_class=HTMLResponse)
