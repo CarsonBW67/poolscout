@@ -83,9 +83,9 @@ inset: 0;
 z-index: -2;
 pointer-events: none;
 background:
-radial-gradient(circle at 18% 12%, rgba(217,58,48,0.07), transparent 45%),
-radial-gradient(circle at 82% 88%, rgba(232,178,61,0.08), transparent 45%),
-radial-gradient(circle at 60% 40%, rgba(217,58,48,0.04), transparent 55%);
+radial-gradient(circle at 18% 12%, rgba(217,58,48,0.10), transparent 45%),
+radial-gradient(circle at 82% 88%, rgba(232,178,61,0.11), transparent 45%),
+radial-gradient(circle at 60% 40%, rgba(217,58,48,0.06), transparent 55%);
 background-size: 180% 180%;
 animation: bgDrift 26s ease-in-out infinite alternate;
 }
@@ -681,6 +681,34 @@ input[type="text"] { width: 100%; }
 @media (max-width: 760px) {
 .detail-header { flex-wrap: wrap; }
 }
+
+/* ---------- density, whole-row detail trigger, score breakdown, light play ---------- */
+#tab-scout table { border-collapse: separate; border-spacing: 0; }
+#scout-body tr { cursor: pointer; transition: transform 0.25s var(--ease), box-shadow 0.25s var(--ease); }
+#scout-body tr:hover { position: relative; z-index: 2; transform: translateY(-2px); box-shadow: 0 18px 38px rgba(20,16,8,0.18), 0 4px 12px rgba(20,16,8,0.10); }
+#tab-scout th, #tab-scout td { padding: 9px 12px; }
+#tab-scout .reasons { margin: 4px 0 0; }
+#tab-scout .reasons li { margin: 1px 0; line-height: 1.35; }
+#tab-scout .addr-text { font-size: 11px; }
+#trends-liquidity-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.trends-liquidity-card { min-width: 0; padding: 10px 12px; }
+.breakdown-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.bd-chip { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--avoid-dim); color: var(--avoid); letter-spacing: 0.01em; }
+.bd-chip.bd-ok { background: var(--worth-dim); color: var(--worth); }
+.bd-list { margin-top: 10px; display: grid; gap: 6px; }
+.bd-row { display: grid; grid-template-columns: 74px 1fr 34px; align-items: center; gap: 8px; font-size: 11px; }
+.bd-row .bd-label { color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+.bd-track { height: 6px; border-radius: 999px; background: var(--panel-2); overflow: hidden; }
+.bd-fill { height: 100%; border-radius: 999px; background: var(--red); }
+.bd-row .bd-val { text-align: right; font-weight: 700; color: var(--avoid); }
+.bd-row.bd-zero .bd-val { color: var(--worth); }
+.memo-card, .stat-card, .trends-liquidity-card { position: relative; overflow: hidden; }
+.memo-card::after, .stat-card::after, .trends-liquidity-card::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: -80%; width: 55%;
+  background: linear-gradient(105deg, transparent, rgba(255,255,255,0.55), transparent);
+  transform: skewX(-18deg); transition: left 0.9s var(--ease); pointer-events: none;
+}
+.memo-card:hover::after, .stat-card:hover::after, .trends-liquidity-card:hover::after { left: 130%; }
 </style>
 </head>
 <body>
@@ -1024,8 +1052,8 @@ rows.forEach(pool => {
 const tr = document.createElement('tr');
 const txns = pool.txns_24h || {};
 tr.innerHTML = `
-<td data-label="Pool"><strong class="pool-name-link" onclick="openTokenDetailFromScout('${pool.address}')">${pool.name}</strong><div class="addr-row"><span class="addr-text">${pool.address}</span><button class="copy-btn" type="button" data-copy="${pool.address}" onclick="copyAddress(this)" title="Copy address">⧉</button></div><div class="pool-actions"><button class="action-pill" type="button" onclick="openTokenDetailFromScout('${pool.address}')">Diligence</button><button class="action-pill trends-pill" type="button" onclick="addToTrends('${pool.address}')">+ Trends</button></div></td>
-<td data-label="Score" class="score">${fmtScore(pool.score)}</td>
+<td data-label="Pool"><strong class="pool-name-link" onclick="openTokenDetailFromScout('${pool.address}')">${pool.name}</strong><div class="addr-row"><span class="addr-text">${pool.address}</span><button class="copy-btn" type="button" data-copy="${pool.address}" onclick="copyAddress(this); event.stopPropagation();" title="Copy address">⧉</button></div><div class="pool-actions"><button class="action-pill" type="button" onclick="openTokenDetailFromScout('${pool.address}')">Diligence</button><button class="action-pill trends-pill" type="button" onclick="addToTrends('${pool.address}'); event.stopPropagation();">+ Trends</button></div></td>
+<td data-label="Score"><span class="score">${fmtScore(pool.score)}</span>${breakdownChips(pool)}</td>
 <td data-label="Verdict"><span class="verdict ${verdictClass(pool.verdict)}">${pool.verdict}</span>
 <ul class="reasons">${pool.reasons.map(r => '<li>' + r + '</li>').join('')}</ul>
 </td>
@@ -1035,6 +1063,7 @@ tr.innerHTML = `
 <td data-label="24h Txns">${(txns.buys ?? 'n/a')} buys / ${(txns.sells ?? 'n/a')} sells</td>
 <td data-label="Source" class="muted">${pool.source}</td>
 `;
+tr.addEventListener('click', () => openTokenDetailFromScout(pool.address));
 body.appendChild(tr);
 });
 }
@@ -1260,7 +1289,7 @@ strip.innerHTML = selected.map(p => (
 '<div class="trends-liquidity-card">' +
 '<div class="label">' + p.name + '</div>' +
 '<div class="value">' + fmtUsd(p.liquidity_usd) + '</div>' +
-'<div class="note">Current liquidity — not a trend. CoinGecko’s OHLCV endpoint has no historical reserve data.</div>' +
+'<div class="note">Current liquidity — not a trend. No historical reserve data.</div>' +
 '</div>'
 )).join('');
 }
@@ -1666,6 +1695,23 @@ const DETAIL_STAT_FIELDS = [
   ['pool_age_hours', 'Oldest pool age'],
 ];
 
+
+const BREAKDOWN_LABELS = [['liquidity', 'Liquidity'], ['age', 'Age'], ['volume', 'Volume'], ['activity', 'Activity'], ['data', 'Data']];
+function breakdownChips(pool) {
+  const bd = pool.breakdown || {};
+  const chips = BREAKDOWN_LABELS.filter(([k]) => (bd[k] || 0) < 0).map(([k, label]) => '<span class="bd-chip">' + label + ' ' + bd[k] + '</span>').join('');
+  return '<div class="breakdown-chips">' + (chips || '<span class="bd-chip bd-ok">All factors clear</span>') + '</div>';
+}
+function breakdownBars(pool) {
+  const bd = pool.breakdown || {};
+  const rows = BREAKDOWN_LABELS.map(([k, label]) => {
+    const v = bd[k] || 0;
+    const pct = Math.min(100, Math.abs(v) / 40 * 100);
+    return '<div class="bd-row' + (v === 0 ? ' bd-zero' : '') + '"><span class="bd-label">' + label + '</span><span class="bd-track"><span class="bd-fill" style="display:block;width:' + pct + '%"></span></span><span class="bd-val">' + v + '</span></div>';
+  }).join('');
+  return '<div class="bd-list">' + rows + '</div>';
+}
+
 function openTokenDetailFromScout(poolAddress) {
   const pool = scoutData.find(p => p.address === poolAddress);
   const target = (pool && pool.token_address) || poolAddress;
@@ -1829,6 +1875,7 @@ function renderDetailScoutRisk(tokenAddress) {
 <div class="label">Scout risk</div>
 <div class="score-row"><span class="score">${fmtScore(pool.score)}</span><span class="verdict ${verdictClass(pool.verdict)}">${pool.verdict}</span></div>
 <ul class="reasons">${pool.reasons.map(r => '<li>' + r + '</li>').join('')}</ul>
+${breakdownBars(pool)}
 <div class="muted" style="margin-top:6px;">From Scout pool: ${pool.name}</div>
 `;
 }
