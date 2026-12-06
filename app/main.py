@@ -925,7 +925,7 @@ return '<span class="trends-legend-item"' + dimStyle + '><span class="trends-leg
 function renderTrendsChart(series) {
 const svg = document.getElementById('trends-chart');
 const width = 960, height = 320;
-const padding = { top: 20, right: 16, bottom: 10, left: 54 };
+const padding = { top: 20, right: 74, bottom: 26, left: 54 };
 const plottable = series.filter(s => s.points && s.points.length >= 2);
 if (plottable.length === 0) {
 svg.innerHTML = '<text x="' + (width / 2) + '" y="' + (height / 2) + '" fill="#94939c" font-size="13" text-anchor="middle">Not enough history to chart (need at least 2 points per pool).</text>';
@@ -952,17 +952,46 @@ const plotH = height - padding.top - padding.bottom;
 const xFor = t => padding.left + ((t - minT) / (maxT - minT)) * plotW;
 const yFor = v => padding.top + plotH - ((v - minPct) / (maxPct - minPct)) * plotH;
 const parts = [];
-const zeroY = yFor(0);
-parts.push('<line x1="' + padding.left + '" y1="' + zeroY.toFixed(1) + '" x2="' + (width - padding.right) + '" y2="' + zeroY.toFixed(1) + '" stroke="#2d2d32" stroke-width="1" />');
-parts.push('<text x="' + (padding.left - 8) + '" y="' + (zeroY + 4).toFixed(1) + '" fill="#94939c" font-size="11" text-anchor="end">0%</text>');
-parts.push('<text x="' + (padding.left - 8) + '" y="' + (yFor(maxPct) + 4).toFixed(1) + '" fill="#94939c" font-size="11" text-anchor="end">' + maxPct.toFixed(1) + '%</text>');
-parts.push('<text x="' + (padding.left - 8) + '" y="' + (yFor(minPct) + 4).toFixed(1) + '" fill="#94939c" font-size="11" text-anchor="end">' + minPct.toFixed(1) + '%</text>');
+// Horizontal guide lines at "nice" percentage steps, each labelled on the left.
+const spanPct = maxPct - minPct;
+const stepChoices = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500];
+let gridStep = stepChoices[stepChoices.length - 1];
+for (const c of stepChoices) { if (spanPct / c <= 6) { gridStep = c; break; } }
+const firstGrid = Math.ceil(minPct / gridStep) * gridStep;
+for (let v = firstGrid; v <= maxPct; v += gridStep) {
+const y = yFor(v);
+const isZero = Math.abs(v) < 1e-9;
+parts.push('<line x1="' + padding.left + '" y1="' + y.toFixed(1) + '" x2="' + (width - padding.right) + '" y2="' + y.toFixed(1) + '" stroke="' + (isZero ? '#3d3d44' : '#232327') + '" stroke-width="' + (isZero ? '1.4' : '1') + '"' + (isZero ? '' : ' stroke-dasharray="3 4"') + ' />');
+parts.push('<text x="' + (padding.left - 8) + '" y="' + (y + 4).toFixed(1) + '" fill="#94939c" font-size="11" text-anchor="end">' + (v > 0 ? '+' : '') + v + '%</text>');
+}
+// Vertical guide lines with time labels along the bottom.
+const spanMs = maxT - minT;
+const fmtAxisTime = t => {
+const d = new Date(t);
+if (spanMs <= 2 * 24 * 3600 * 1000) {
+return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+return (d.getMonth() + 1) + '/' + d.getDate();
+};
+const vDivs = 4;
+for (let i = 0; i <= vDivs; i++) {
+const t = minT + (spanMs * i) / vDivs;
+const x = xFor(t);
+parts.push('<line x1="' + x.toFixed(1) + '" y1="' + padding.top + '" x2="' + x.toFixed(1) + '" y2="' + (height - padding.bottom) + '" stroke="#232327" stroke-width="1" stroke-dasharray="3 4" />');
+const anchor = i === 0 ? 'start' : (i === vDivs ? 'end' : 'middle');
+parts.push('<text x="' + x.toFixed(1) + '" y="' + (height - 8) + '" fill="#94939c" font-size="11" text-anchor="' + anchor + '">' + fmtAxisTime(t) + '</text>');
+}
 normalized.forEach(s => {
 const color = colorForAddress(s.address, series);
 const d = s.times.map((t, i) => (i === 0 ? 'M' : 'L') + xFor(t).toFixed(1) + ',' + yFor(s.pct[i]).toFixed(1)).join(' ');
 parts.push('<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />');
 const lastIdx = s.times.length - 1;
-parts.push('<circle cx="' + xFor(s.times[lastIdx]).toFixed(1) + '" cy="' + yFor(s.pct[lastIdx]).toFixed(1) + '" r="3.5" fill="' + color + '" />');
+const lastX = xFor(s.times[lastIdx]);
+const lastY = yFor(s.pct[lastIdx]);
+parts.push('<circle cx="' + lastX.toFixed(1) + '" cy="' + lastY.toFixed(1) + '" r="3.5" fill="' + color + '" />');
+// End-of-line value label: this pool's total % change over the range.
+const lastPct = s.pct[lastIdx];
+parts.push('<text x="' + (lastX + 8).toFixed(1) + '" y="' + (lastY + 4).toFixed(1) + '" fill="' + color + '" font-size="12" font-weight="700">' + (lastPct >= 0 ? '+' : '') + lastPct.toFixed(1) + '%</text>');
 });
 svg.innerHTML = parts.join('');
 renderTrendsLegend(series);
