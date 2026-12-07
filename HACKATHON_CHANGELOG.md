@@ -80,6 +80,18 @@ to verify against the git history of this repository.
   lines drawn over the charts (equal-share boundaries on the pie, a single
   "avg · Nx" tag under the last bar); both chart cards gained the glass
   sheen sweep and hover data tooltips.
+- Research Agent upgraded to a Gemini function-calling loop: the model
+  now plans each investigation itself - choosing and ordering five
+  tools (get_token_overview, get_top_holders, get_mint_authorities,
+  get_pool_ohlcv, calculate_risk_signals), batching independent calls
+  in one turn, and writing the summary from the tool results it
+  gathered. Python still computes every number; the step trace shows
+  the model's actual choices. A 50-second budget and any loop failure
+  fall back to the deterministic pipeline, which now also runs its
+  independent collectors (top holders, Solana RPC mint read, OHLCV)
+  in parallel via asyncio.gather, as does the three-way CoinGecko
+  fetch inside the diligence lookup. The report carries an
+  agent_mode field (function-calling / pipeline) shown in the UI.
 - Reliability fixes from an external code audit: Data Confidence now
   requires BOTH buy and sell counts before the field counts as present
   (it previously checked buys only, so a pool missing sell data could
