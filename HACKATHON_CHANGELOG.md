@@ -72,3 +72,11 @@ to verify against the git history of this repository.
   coin = 100%, hover for exact figures), a frosted-glass share / price
   metric switch, and a Gemini investigation summary
   (`POST /api/share/explain`).
+- Polish pass: fixed tall `.reveal` sections (including the Scout table)
+  staying invisible under the scroll-reveal threshold; the Import bar is
+  now permanent; Share descriptions use the grey glass note style; the
+  metric switch slides with an animated thumb; the market-average toggle
+  moved into the pie card; average markers are now thick black dashed
+  lines drawn over the charts (equal-share boundaries on the pie, a single
+  "avg · Nx" tag under the last bar); both chart cards gained the glass
+  sheen sweep and hover data tooltips.
