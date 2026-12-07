@@ -16,9 +16,9 @@ Rules (score starts at 100):
 - Reserve (liquidity) data missing             -10
 - Price data missing                           -10
 Verdicts:
-- score >= 70            -> "Worth a look"
-- 40 <= score < 70        -> "Speculative"
-- score < 40              -> "Avoid"
+- score >= 70            -> "Lower risk signals"
+- 40 <= score < 70        -> "Mixed risk signals"
+- score < 40              -> "Higher risk signals"
 """
 from __future__ import annotations
 from typing import Optional
@@ -82,19 +82,19 @@ def score_pool(pool: dict) -> dict:
         if ratio > VOLUME_LIQUIDITY_WASH_RATIO:
             score -= 15
             breakdown["volume"] -= 15
-            reasons.append(f"24h volume/liquidity ratio {ratio:.1f}x looks like wash trading (-15)")
+            reasons.append(f"24h volume/liquidity ratio {ratio:.1f}x is unusually high (-15) - may indicate unusual trading activity; this metric alone cannot establish wash trading")
             reason_categories.append("volume")
         elif ratio < VOLUME_LIQUIDITY_DEAD_RATIO:
             score -= 10
             breakdown["volume"] -= 10
-            reasons.append(f"24h volume/liquidity ratio {ratio:.3f}x suggests a dead pool (-10)")
+            reasons.append(f"24h volume/liquidity ratio {ratio:.3f}x is very low (-10) - little trading activity relative to liquidity; may also reflect a new or quiet market")
             reason_categories.append("volume")
     # --- Buy/sell extremes ---
     if buys is not None and sells is not None:
         if sells == 0 or buys == 0:
             score -= 10
             breakdown["activity"] -= 10
-            reasons.append("24h buys or sells are zero, one-sided trading (-10)")
+            reasons.append("24h buys or sells are zero (-10) - one-sided flow; on its own this does not prove manipulation")
             reason_categories.append("activity")
     else:
         reasons.append("Transaction counts unavailable (no deduction)")
@@ -107,11 +107,11 @@ def score_pool(pool: dict) -> dict:
         reason_categories.append("data")
     score = max(0, min(100, score))
     if score >= WORTH_A_LOOK_THRESHOLD:
-        verdict = "Worth a look"
+        verdict = "Lower risk signals"
     elif score >= SPECULATIVE_THRESHOLD:
-        verdict = "Speculative"
+        verdict = "Mixed risk signals"
     else:
-        verdict = "Avoid"
+        verdict = "Higher risk signals"
     if not reasons:
         reasons.append("No risk signals triggered")
         reason_categories.append("all")
