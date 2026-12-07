@@ -86,8 +86,9 @@ to verify against the git history of this repository.
   get_pool_ohlcv, calculate_risk_signals), batching independent calls
   in one turn, and writing the summary from the tool results it
   gathered. Python still computes every number; the step trace shows
-  the model's actual choices. A 50-second budget and any loop failure
-  fall back to the deterministic pipeline, which now also runs its
+  the model's actual choices. A 35-second loop budget inside a
+  52-second global request deadline (the Vercel limit is 60s) and any
+  loop failure fall back to the deterministic pipeline, which now also runs its
   independent collectors (top holders, Solana RPC mint read, OHLCV)
   in parallel via asyncio.gather, as does the three-way CoinGecko
   fetch inside the diligence lookup. The report carries an
@@ -135,3 +136,21 @@ to verify against the git history of this repository.
   on and colourless glass when off; the metric switch thumb is positioned
   from measured element rects (pixel-exact) and re-measured on resize and
   font load.
+
+- Second audit round (same day): tool calls inside one model turn now
+  run in enforced dependency stages - overview first, data collection
+  (holders / Solana RPC / OHLCV) in parallel, risk calculation last -
+  so the backend, not the model's good behaviour, guarantees ordering.
+  Holder concentration is now a three-tier signal (>=50% risk, 25-50%
+  "concentration observed - context required", <25% lower concentration)
+  and both Gemini prompts must repeat Python's signal classifications
+  faithfully instead of re-framing a positive as a risk. CoinGecko
+  errors carry their HTTP status: 429 returns 429 and 5xx/network
+  failures return 502 on the diligence/import routes instead of being
+  misreported as "token not found" (only a genuine 404 falls back to
+  SAMPLE). The public AI endpoints gained a per-IP rate limit
+  (12 requests / 5 minutes per instance) and successful agent reports
+  are cached per token for 120 seconds. All user-facing rendering of
+  external token data (names, descriptions, sources) is now escaped,
+  and a stdlib unittest suite (tests/test_core.py, 11 tests) covers
+  scoring, signal rules, error classification and model config.
