@@ -140,6 +140,7 @@ Score is clamped to 0–100. Verdicts:
 
 - `GET /` — the single-page app (Scout / Trends / Diligence tabs + token detail view)
 - `GET /api/scout` — `{mode: "live"|"sample", pools: [...]}`
+- `POST /api/trends/explain` — `{addresses, metric, range}` → Gemini comparison summary of the selected pools (rule-based fallback)
 - `POST /api/agent` — `{token_address}` → research-agent report (tool steps, risk / positive / unknown signals, data confidence, explanation)
 - `GET /api/diligence/{token_address}` — `{mode, token_address, memo}` where
 every memo field is `{value, source}`, or a clear error JSON if the token
