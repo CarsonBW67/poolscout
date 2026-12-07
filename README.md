@@ -158,7 +158,7 @@ executed tool is listed in the report's step trace.
 The report presents **Risk signals**, **Positive signals** and
 **Unknowns** separately, with a **Data Confidence** rating kept apart from
 the risk score (missing data is unknown, not automatically risky). If the
-function-calling loop is unavailable (no key, an API failure, or a 50 s
+function-calling loop is unavailable (no key, an API failure, or a 35 s
 budget overrun), the agent falls back to a deterministic pipeline that
 collects the same data — with the independent collectors running in
 parallel — and the summary falls back further to a clearly labelled
