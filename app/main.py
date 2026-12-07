@@ -2447,7 +2447,11 @@ def _rules_explain(facts: dict) -> str:
         return f"${v:,.0f}" if isinstance(v, (int, float)) else "n/a"
 
     def _fmt_price(v):
-        return f"${v:,.6g}" if isinstance(v, (int, float)) else "n/a"
+        if not isinstance(v, (int, float)):
+            return "n/a"
+        if v != 0 and abs(v) < 0.01:
+            return "$" + f"{v:.10f}".rstrip("0")
+        return f"${v:,.6g}"
 
     obs = (
         f"{name} ({symbol}) scores {facts.get('score')} ({facts.get('verdict')}) on its main pool "
