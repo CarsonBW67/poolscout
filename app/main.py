@@ -872,7 +872,6 @@ thead th { background: rgba(255,255,255,0.35); }
 <option value="volume">24h Volume (per interval)</option>
 </select>
 <button class="primary" id="trends-compare-btn" onclick="loadTrends()">Compare</button>
-<button class="ghost" id="trends-ai-btn" type="button" onclick="runTrendsAI()">AI summary</button>
 <span class="muted" id="trends-status">Pick up to 8 pools, then Compare.</span>
 </div>
 <div class="table-wrap trends-pool-picker reveal" id="trends-pool-picker-wrap">
@@ -902,9 +901,6 @@ thead th { background: rgba(255,255,255,0.35); }
 <div class="label">What this suggests</div>
 <ul id="trends-insights-list"><li>Pick one or more pools and hit Compare to see observations here.</li></ul>
 </div>
-<div class="memo-card wide reveal" id="trends-ai-card" style="display:none">
-<div class="label">AI comparison summary <span class="muted" id="trends-ai-source"></span></div>
-<div id="trends-ai-output"></div>
 </div>
 </section>
 </div>
@@ -916,6 +912,7 @@ thead th { background: rgba(255,255,255,0.35); }
 <h2 class="detail-token-name" id="detail-token-name">&mdash;</h2>
 <span class="symbol-badge" id="detail-token-symbol">&mdash;</span>
 <span class="mode-badge" id="detail-mode-badge">&mdash;</span>
+<span class="pool-actions detail-header-actions"><button class="action-pill" type="button" onclick="openDiligenceForToken()">Diligence</button><button class="action-pill trends-pill" type="button" onclick="addDetailTokenToTrends()">+ Trends</button></span>
 </div>
 <div class="addr-row">
 <span class="addr-text" id="detail-token-address">&mdash;</span>
@@ -1243,6 +1240,11 @@ if (!detailCurrentTokenAddress) return;
 document.getElementById('token-address').value = detailCurrentTokenAddress;
 showTab('diligence');
 loadDiligence();
+}
+
+function addDetailTokenToTrends() {
+if (!detailMainPoolAddress) return;
+addToTrends(detailMainPoolAddress);
 }
 
 async function loadDiligence() {
@@ -1713,36 +1715,6 @@ observations.push('Remember: liquidity above is a current snapshot only, not a t
 list.innerHTML = observations.slice(0, 4).map(o => '<li>' + o + '</li>').join('');
 }
 
-async function runTrendsAI() {
-const btn = document.getElementById('trends-ai-btn');
-const card = document.getElementById('trends-ai-card');
-const out = document.getElementById('trends-ai-output');
-const addresses = Array.from(trendsSelectedPools);
-if (!addresses.length) {
-document.getElementById('trends-status').textContent = 'Pick at least one pool first, then ask for the AI summary.';
-return;
-}
-btn.disabled = true;
-btn.textContent = 'Thinking...';
-card.style.display = '';
-out.innerHTML = '<p class="muted">Asking the agent to compare ' + addresses.length + ' pool(s)...</p>';
-try {
-const res = await fetch('/api/trends/explain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ addresses: addresses, metric: document.getElementById('trends-metric-select').value, range: trendsSelectedRange }) });
-const data = await res.json();
-if (!res.ok || data.error) {
-out.innerHTML = '<p class="agent-error">' + escHtml(data.error || 'AI summary failed.') + '</p>';
-return;
-}
-document.getElementById('trends-ai-source').textContent = data.source === 'gemini' ? '- written by Gemini from the chart data' : '- rule-based summary (Gemini unavailable)';
-out.innerHTML = data.text.split('\\n').filter(function(l) { return l.trim(); }).map(function(l) { return '<p>' + escHtml(l).replace(/^(Comparison:|Watch-outs:)/, '<strong>$1</strong>') + '</p>'; }).join('');
-} catch (err) {
-out.innerHTML = '<p class="agent-error">AI summary request failed.</p>';
-} finally {
-btn.disabled = false;
-btn.textContent = 'AI summary';
-}
-}
-
 async function loadTrends() {
 const status = document.getElementById('trends-status');
 const addresses = Array.from(trendsSelectedPools);
@@ -1829,6 +1801,7 @@ loadScout();
 // ---------------------------------------------------------------------------
 let detailPreviousTab = 'scout';
 let detailCurrentTokenAddress = null;
+let detailMainPoolAddress = null;
 let detailCurrentRange = '1H';
 let detailPoolAddress = null;
 let lastDetailChartState = null;
@@ -1997,6 +1970,8 @@ function animateDetailStatCards(memo) {
 
 function renderDetailPoolsTable(pools) {
   (pools || []).forEach(p => { if (p && p.address) trendsExtraPools.set(p.address, { address: p.address, name: p.name, liquidity_usd: p.liquidity_usd }); });
+  const mainPool = (pools || []).reduce((best, p) => (p && (best === null || (p.liquidity_usd || 0) > (best.liquidity_usd || 0)) ? p : best), null);
+  detailMainPoolAddress = mainPool ? mainPool.address : null;
   const body = document.getElementById('detail-pools-body');
   if (!pools || pools.length === 0) {
     body.innerHTML = '<tr class="empty-row"><td colspan="5" class="empty-state">No pools found for this token.</td></tr>';
@@ -2004,7 +1979,7 @@ function renderDetailPoolsTable(pools) {
   }
   body.innerHTML = pools.map(p => `
 <tr>
-<td data-label="Pool"><strong>${p.name}</strong><div class="addr-row"><span class="addr-text">${p.address}</span><button class="copy-btn" type="button" data-copy="${p.address}" onclick="copyAddress(this)" title="Copy address">⧉</button></div><div class="pool-actions"><button class="action-pill" type="button" onclick="openDiligenceForToken()">Diligence</button><button class="action-pill trends-pill" type="button" onclick="addToTrends('${p.address}')">+ Trends</button></div></td>
+<td data-label="Pool"><strong>${p.name}</strong><div class="addr-row"><span class="addr-text">${p.address}</span><button class="copy-btn" type="button" data-copy="${p.address}" onclick="copyAddress(this)" title="Copy address">⧉</button></div></td>
 <td data-label="Liquidity">${fmtUsd(p.liquidity_usd)}</td>
 <td data-label="24h Volume">${fmtUsd(p.volume_24h_usd)}</td>
 <td data-label="Price">${fmtMemoValue('price_usd', p.price_usd)}</td>
@@ -2378,112 +2353,6 @@ async def api_trends(addresses: str, metric: str, range: str) -> JSONResponse:
 
     results = await asyncio.gather(*(build_series(address) for address in pool_addresses))
     return JSONResponse({"metric": metric, "range": range, "series": results})
-
-
-def _rules_trends_explain(facts: dict) -> str:
-    pools = [f for f in facts["pools"] if f.get("pct_change") is not None]
-    rng = facts["range"]
-    if not pools:
-        return (
-            f"Comparison: None of the selected pools has enough history over {rng} to compare yet.\n"
-            "Watch-outs: Brand-new pools can show extreme early moves on tiny volume; wait for more history before drawing conclusions."
-        )
-    top = max(pools, key=lambda f: f["pct_change"])
-    bottom = min(pools, key=lambda f: f["pct_change"])
-    lines = [
-        f"Comparison: Over {rng}, {top['pool']} leads at {top['pct_change']:+.1f}% while {bottom['pool']} trails at {bottom['pct_change']:+.1f}% on the {facts['metric']} series."
-    ]
-    surging = [f for f in pools if (f.get("volume_shift_pct") or 0) >= 50]
-    if surging:
-        lines.append(f"Volume picked up sharply in the second half for {', '.join(f['pool'] for f in surging)}.")
-    thin = [f for f in pools if f.get("liquidity_usd") is not None and f["liquidity_usd"] < 50000]
-    watch = "Watch-outs: Figures are a single snapshot of public market data."
-    if thin:
-        watch = (
-            f"Watch-outs: {', '.join(f['pool'] for f in thin)} sit on thin liquidity (under $50,000), "
-            "so their moves can be exaggerated by small trades. Figures are a single snapshot of public market data."
-        )
-    lines.append(watch)
-    return "\n".join(lines)
-
-
-async def _gemini_trends_explain(facts: dict) -> tuple[str | None, str | None]:
-    import json as _json
-
-    prompt = (
-        "You are PoolScout's research agent. Using ONLY the facts in the JSON below, write a short "
-        "comparison of these Solana pools over the stated range, in exactly two short paragraphs headed "
-        "'Comparison:' and 'Watch-outs:'. Never invent numbers or facts that are not in the JSON. "
-        "Mention liquidity where it matters for how much a move can be trusted. Do not give investment advice.\n\nFacts: "
-        + _json.dumps(facts, default=str)
-    )
-    return await _gemini_generate(prompt)
-
-
-@app.post("/api/trends/explain")
-async def api_trends_explain(payload: dict) -> JSONResponse:
-    addresses = [str(a).strip() for a in (payload or {}).get("addresses", []) if str(a).strip()][:8]
-    metric = (payload or {}).get("metric") or "price"
-    range_ = (payload or {}).get("range") or "24H"
-    if metric not in ("price", "volume"):
-        return JSONResponse({"error": "Unsupported metric. Use 'price' or 'volume'."}, status_code=400)
-    if range_ not in RANGE_PARAMS:
-        return JSONResponse({"error": f"Unsupported range '{range_}'."}, status_code=400)
-    if not addresses:
-        return JSONResponse({"error": "No pool addresses supplied."}, status_code=400)
-    params = RANGE_PARAMS[range_]
-    try:
-        known_pools = await fetch_pools_live()
-    except CoinGeckoError:
-        known_pools = get_sample_pools()
-    by_addr = {p["address"]: p for p in known_pools}
-
-    async def build_fact(address: str) -> dict:
-        try:
-            candles = await fetch_pool_ohlcv_live(
-                address, params["timeframe"], params["aggregate"], params["limit"]
-            )
-            if not candles:
-                raise CoinGeckoError(f"No OHLCV candles for {address}")
-            mode = "live"
-        except CoinGeckoError:
-            candles = get_sample_ohlcv(address, range_)
-            mode = "sample"
-        series = _series_from_candles(address, metric, mode, candles)
-        closes = [c["c"] for c in candles if c.get("c")]
-        vols = [c["v"] for c in candles if c.get("v") is not None]
-        volatility = None
-        if len(closes) > 1:
-            mean_close = sum(closes) / len(closes)
-            if mean_close:
-                volatility = round((max(closes) - min(closes)) / mean_close * 100, 1)
-        vol_shift = None
-        if len(vols) >= 4:
-            half = len(vols) // 2
-            first_avg = sum(vols[:half]) / half
-            second_avg = sum(vols[half:]) / (len(vols) - half)
-            if first_avg:
-                vol_shift = round((second_avg - first_avg) / first_avg * 100, 1)
-        info = by_addr.get(address, {})
-        return {
-            "pool": info.get("name") or (address[:6] + "..."),
-            "address": address,
-            "mode": mode,
-            "pct_change": series.get("pct_change"),
-            "price_range_pct": volatility,
-            "volume_shift_pct": vol_shift,
-            "liquidity_usd": info.get("liquidity_usd"),
-            "insufficient_history": bool(series.get("insufficient_history")),
-        }
-
-    facts_list = await asyncio.gather(*(build_fact(a) for a in addresses))
-    facts = {"metric": metric, "range": range_, "pools": facts_list}
-    text, info = await _gemini_trends_explain(facts)
-    if text:
-        return JSONResponse({"source": "gemini", "model": info, "text": text, "facts": facts})
-    return JSONResponse(
-        {"source": "rules", "model": None, "text": _rules_trends_explain(facts), "facts": facts}
-    )
 
 
 @app.get("/", response_class=HTMLResponse)
