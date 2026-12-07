@@ -2498,7 +2498,7 @@ async def _gemini_explain(facts: dict) -> tuple[str | None, str | None]:
                     params={"key": api_key},
                     json={
                         "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 700},
+                        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": {"thinkingBudget": 1024}},
                     },
                 )
                 if resp.status_code != 200:
