@@ -80,6 +80,9 @@ to verify against the git history of this repository.
   lines drawn over the charts (equal-share boundaries on the pie, a single
   "avg · Nx" tag under the last bar); both chart cards gained the glass
   sheen sweep and hover data tooltips.
+- Trends sort arrows now sit in their own span with a small gap after
+  the header text and fade in gradually only while the mouse hovers the
+  header row, instead of sitting permanently next to the label.
 - Trends data sorting: the comparison table's data headers (Start, End,
   % Change, High, Low) are clickable and sort the compared pools in
   place - the active header shows ∨ (descending, the default) or ∧
