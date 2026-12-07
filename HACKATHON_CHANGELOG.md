@@ -61,3 +61,14 @@ to verify against the git history of this repository.
   comparison summary of the selected pools), and the Compare, Trends
   investigation and detail-page investigation buttons share one
   high-saturation red frosted-glass material.
+- Homepage discovery: keyword search, a unified filter + sort zone
+  (All / Imported / Liked), heart likes, and **Import** — any Solana token
+  address becomes a scored Scout row (`GET /api/token/{address}`), marked
+  with a violet glass "Imported" badge; imports and likes persist in
+  localStorage. Trends' coin picker gained the same Imported / Liked
+  filters and price / score sorting.
+- New **Share** tab (Market Share & Compare): share pie with a toggleable
+  dashed market-average overlay, a multiples bar chart (smallest selected
+  coin = 100%, hover for exact figures), a frosted-glass share / price
+  metric switch, and a Gemini investigation summary
+  (`POST /api/share/explain`).
