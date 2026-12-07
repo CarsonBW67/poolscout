@@ -1,7 +1,7 @@
 # Hackathon Changelog
 
 PoolScout was built from scratch for the Superteam Earn **"Long Tail: AI
-Agents with CoinGecko Data"** hackathon. Project build started **1 Dec 2026**.
+Agents with CoinGecko Data"** hackathon. Project build started **5 Dec 2026**, during the hackathon (which runs from 1 Dec 2026).
 This log records what was added, and when, so the development history is easy
 to verify against the git history of this repository.
 
@@ -80,6 +80,14 @@ to verify against the git history of this repository.
   lines drawn over the charts (equal-share boundaries on the pie, a single
   "avg · Nx" tag under the last bar); both chart cards gained the glass
   sheen sweep and hover data tooltips.
+- Direct Solana RPC mint check (`app/solana.py`): `getAccountInfo` on the
+  mint account, SPL Token / Token-2022 layout parsed on-chain - mint /
+  freeze authority and supply verified without CoinGecko. Exposed as
+  `GET /api/solana/{address}` and as a research-agent step whose signals
+  prefer the RPC result. Docs aligned: `.env.example` and the README
+  Configuration table now include `GEMINI_API_KEY` and `SOLANA_RPC_URL`,
+  the Solana positioning is stated up top, curl examples were added, and
+  the build-start date now reads 5 Dec 2026 everywhere (matching git).
 - Share graphics pass: the chart graphics themselves are glass now (a
   radial glass highlight over the pie, glass-gradient bar fills) with
   hover light-and-shadow instead of a card sheen sweep; the
