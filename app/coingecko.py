@@ -14,6 +14,7 @@ unexpected/empty response shape), callers fall back to the realistic
 built-in SAMPLE data below and the API response is labelled mode="sample".
 """
 from __future__ import annotations
+import asyncio
 import random
 from datetime import datetime, timezone, timedelta
 from typing import Any, Optional
@@ -225,11 +226,17 @@ async def fetch_token_diligence_live(address: str) -> dict:
     info_path = ENDPOINTS["token_info"].format(address=address)
     data_path = ENDPOINTS["token_data"].format(address=address)
     pools_path = ENDPOINTS["token_pools"].format(address=address)
-    info_payload = await _get(info_path)
-    data_payload = await _get(data_path)
-    try:
-        pools_payload = await _get(pools_path)
-    except CoinGeckoError:
+    # The three reads are independent: run them in parallel instead of
+    # waiting for each in turn. A pools failure still degrades to an
+    # empty pool list; info/data failures propagate as before.
+    info_payload, data_payload, pools_payload = await asyncio.gather(
+        _get(info_path), _get(data_path), _get(pools_path), return_exceptions=True
+    )
+    if isinstance(info_payload, Exception):
+        raise info_payload
+    if isinstance(data_payload, Exception):
+        raise data_payload
+    if isinstance(pools_payload, Exception):
         pools_payload = {"data": []}
     info_data = info_payload.get("data")
     data_data = data_payload.get("data")
