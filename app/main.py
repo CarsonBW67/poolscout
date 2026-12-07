@@ -7,7 +7,7 @@ The frontend is a single vanilla HTML/CSS/JS page embedded in this file and
 served directly by FastAPI — no build step, no separate static files.
 """
 from __future__ import annotations
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 import asyncio
 import json
@@ -1422,16 +1422,16 @@ if (poolIsImported(pool)) tr.classList.add('imported-row');
 const rs = rescore(pool);
 const txns = pool.txns_24h || {};
 tr.innerHTML = `
-<td data-label="Pool"><strong class="pool-name-link" onclick="openTokenDetailFromScout('${pool.address}')">${pool.name}</strong>${poolIsImported(pool) ? '<span class="imported-badge">Imported</span>' : ''}<div class="addr-row"><span class="addr-text">${pool.address}</span><button class="copy-btn" type="button" data-copy="${pool.address}" onclick="copyAddress(this); event.stopPropagation();" title="Copy address">⧉</button></div><div class="pool-actions"><button class="action-pill" type="button" onclick="openTokenDetailFromScout('${pool.address}')">Diligence</button><button class="action-pill trends-pill" type="button" onclick="addToTrends('${pool.address}'); event.stopPropagation();">+ Trends</button><button class="like-btn${isLiked(pool) ? ' liked' : ''}" type="button" onclick="toggleLike('${pool.address}', event)" title="Like this coin" aria-label="Like this coin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></button>${poolIsImported(pool) ? '<button class="action-pill" type="button" data-remove="' + pool.address + '">Remove</button>' : ''}</div></td>
+<td data-label="Pool"><strong class="pool-name-link" onclick="openTokenDetailFromScout('${addrParam(pool.address)}')">${escHtml(pool.name)}</strong>${poolIsImported(pool) ? '<span class="imported-badge">Imported</span>' : ''}<div class="addr-row"><span class="addr-text">${escHtml(pool.address)}</span><button class="copy-btn" type="button" data-copy="${pool.address}" onclick="copyAddress(this); event.stopPropagation();" title="Copy address">⧉</button></div><div class="pool-actions"><button class="action-pill" type="button" onclick="openTokenDetailFromScout('${addrParam(pool.address)}')">Diligence</button><button class="action-pill trends-pill" type="button" onclick="addToTrends('${addrParam(pool.address)}'); event.stopPropagation();">+ Trends</button><button class="like-btn${isLiked(pool) ? ' liked' : ''}" type="button" onclick="toggleLike('${addrParam(pool.address)}', event)" title="Like this coin" aria-label="Like this coin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></button>${poolIsImported(pool) ? '<button class="action-pill" type="button" data-remove="' + pool.address + '">Remove</button>' : ''}</div></td>
 <td data-label="Score"><span class="score">${fmtScore(rs.score)}</span>${breakdownChips(pool)}</td>
 <td data-label="Verdict"><span class="verdict ${verdictClass(rs.verdict)}">${rs.verdict}</span>
-<ul class="reasons">${rs.reasons.map(r => '<li>' + r + '</li>').join('')}</ul>
+<ul class="reasons">${rs.reasons.map(r => '<li>' + escHtml(r) + '</li>').join('')}</ul>
 </td>
 <td data-label="Liquidity">${fmtUsd(pool.liquidity_usd)}</td>
 <td data-label="Age">${fmtHours(pool.age_hours)}</td>
 <td data-label="24h Volume">${fmtUsd(pool.volume_24h_usd)}</td>
 <td data-label="24h Txns">${(txns.buys ?? 'n/a')} buys / ${(txns.sells ?? 'n/a')} sells</td>
-<td data-label="Source" class="muted">${pool.source}</td>
+<td data-label="Source" class="muted">${escHtml(pool.source)}</td>
 `;
 const removeBtn = tr.querySelector('[data-remove]');
 if (removeBtn) removeBtn.addEventListener('click', (e) => { e.stopPropagation(); removeImport(pool.address); });
@@ -1549,9 +1549,9 @@ const header = document.createElement('div');
 header.className = 'diligence-address-row';
 header.innerHTML = `
 <span class="label">Token</span>
-<span class="addr-text">${data.token_address}</span>
-<button class="copy-btn" type="button" data-copy="${data.token_address}" onclick="copyAddress(this)" title="Copy address">⧉</button>
-<button class="action-pill" type="button" onclick="openTokenDetail('${data.token_address}', 'diligence')">Open token detail &rarr;</button>
+<span class="addr-text">${escHtml(data.token_address)}</span>
+<button class="copy-btn" type="button" data-copy="${escHtml(data.token_address)}" onclick="copyAddress(this)" title="Copy address">⧉</button>
+<button class="action-pill" type="button" onclick="openTokenDetail('${addrParam(data.token_address)}', 'diligence')">Open token detail &rarr;</button>
 `;
 body.appendChild(header);
 const grid = document.createElement('div');
@@ -1569,9 +1569,9 @@ const isDesc = key === 'description';
 const isAddr = /address$/i.test(key) && typeof field.value === 'string';
 if (isDesc) card.classList.add('wide');
 card.innerHTML = `
-<div class="label">${label}</div>
-<div class="value${isDesc ? ' small' : ''}">${value}${isAddr ? ' <button class="copy-btn inline" type="button" data-copy="' + field.value + '" onclick="copyAddress(this)" title="Copy">⧉</button>' : ''}</div>
-<div class="source">source: ${field.source}</div>
+<div class="label">${escHtml(label)}</div>
+<div class="value${isDesc ? ' small' : ''}">${escHtml(value)}${isAddr ? ' <button class="copy-btn inline" type="button" data-copy="' + escHtml(field.value) + '" onclick="copyAddress(this)" title="Copy">⧉</button>' : ''}</div>
+<div class="source">source: ${escHtml(field.source)}</div>
 `;
 grid.appendChild(card);
 });
@@ -1669,7 +1669,7 @@ if (view.length === 0) { container.innerHTML = '<span class="muted">No coins mat
 container.innerHTML = view.map(pool => {
 const checked = trendsSelectedPools.has(pool.address) ? 'checked' : '';
 const tag = poolIsImported(pool) ? ' <span class="imported-badge">Imported</span>' : '';
-return '<label class="trends-pool-label"><input type="checkbox" value="' + pool.address + '" ' + checked + ' onchange="onTrendsPoolToggle(this)">' + pool.name + tag + '</label>';
+return '<label class="trends-pool-label"><input type="checkbox" value="' + escHtml(pool.address) + '" ' + checked + ' onchange="onTrendsPoolToggle(this)">' + escHtml(pool.name) + tag + '</label>';
 }).join('');
 }
 function shareValueOf(pool) { return shareMetric === 'share' ? (Number(pool.liquidity_usd) || 0) : (Number(pool.price_usd) || 0); }
@@ -1859,7 +1859,7 @@ return;
 container.innerHTML = viewPools.map(pool => {
 const checked = trendsSelectedPools.has(pool.address) ? 'checked' : '';
 const tag = poolIsImported(pool) ? ' <span class="imported-badge">Imported</span>' : (!scoutPools.some(p => p.address === pool.address) ? ' <span class="muted">(from token page)</span>' : '');
-return '<label class="trends-pool-label"><input type="checkbox" value="' + pool.address + '" ' + checked + ' onchange="onTrendsPoolToggle(this)">' + pool.name + tag + '</label>';
+return '<label class="trends-pool-label"><input type="checkbox" value="' + escHtml(pool.address) + '" ' + checked + ' onchange="onTrendsPoolToggle(this)">' + escHtml(pool.name) + tag + '</label>';
 }).join('');
 renderTrendsLiquidityStrip();
 }
@@ -1915,7 +1915,7 @@ return;
 }
 strip.innerHTML = selected.map(p => (
 '<div class="trends-liquidity-card">' +
-'<div class="label">' + p.name + '</div>' +
+'<div class="label">' + escHtml(p.name) + '</div>' +
 '<div class="value">' + fmtUsd(p.liquidity_usd) + '</div>' +
 '<div class="note">Current liquidity — not a trend. No historical reserve data.</div>' +
 '</div>'
@@ -2119,7 +2119,7 @@ let ttHtml = '<div class="tt-time">' + timeLabel + '</div>';
 rows.forEach(r => {
 const color = colorForAddress(r.address, state.series);
 const pctText = (r.pct >= 0 ? '+' : '') + r.pct.toFixed(1) + '%';
-ttHtml += '<div class="tt-row"><span class="tt-dot" style="background:' + color + '"></span><strong>' + (r.name || r.address) + '</strong>&nbsp;' + fmtUsd(r.value) + ' (' + pctText + ')</div>';
+ttHtml += '<div class="tt-row"><span class="tt-dot" style="background:' + color + '"></span><strong>' + escHtml(r.name || r.address) + '</strong>&nbsp;' + fmtUsd(r.value) + ' (' + pctText + ')</div>';
 });
 tooltip.innerHTML = ttHtml;
 tooltip.classList.add('visible');
@@ -2156,7 +2156,7 @@ const pctText = (s.pct_change === null || s.pct_change === undefined)
 : (s.pct_change >= 0 ? '+' : '') + s.pct_change.toFixed(2) + '%';
 const sourceBadge = s.mode === 'sample' ? 'SAMPLE' : 'live';
 return '<tr>' +
-'<td data-label="Pool"><strong>' + (s.name || s.address) + '</strong></td>' +
+'<td data-label="Pool"><strong>' + escHtml(s.name || s.address) + '</strong></td>' +
 '<td data-label="Start">' + fmtUsd(s.start) + '</td>' +
 '<td data-label="End">' + fmtUsd(s.end) + '</td>' +
 '<td data-label="% Change">' + pctText + '</td>' +
@@ -2576,7 +2576,7 @@ function renderDetailPoolsTable(pools) {
   }
   body.innerHTML = pools.map(p => `
 <tr>
-<td data-label="Pool"><strong>${p.name}</strong><div class="addr-row"><span class="addr-text">${p.address}</span><button class="copy-btn" type="button" data-copy="${p.address}" onclick="copyAddress(this)" title="Copy address">⧉</button></div></td>
+<td data-label="Pool"><strong>${escHtml(p.name)}</strong><div class="addr-row"><span class="addr-text">${escHtml(p.address)}</span><button class="copy-btn" type="button" data-copy="${escHtml(p.address)}" onclick="copyAddress(this)" title="Copy address">⧉</button></div></td>
 <td data-label="Liquidity">${fmtUsd(p.liquidity_usd)}</td>
 <td data-label="24h Volume">${fmtUsd(p.volume_24h_usd)}</td>
 <td data-label="Price">${fmtMemoValue('price_usd', p.price_usd)}</td>
@@ -2615,7 +2615,12 @@ function agentNotes(pool, rs) {
 
 
 function escHtml(t) {
-  return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function addrParam(a) {
+  // For addresses interpolated into inline handler arguments: keep only
+  // the base58 alphabet a real Solana address can contain.
+  return String(a == null ? '' : a).replace(/[^1-9A-HJ-NP-Za-km-z]/g, '');
 }
 async function runAgent() {
   const btn = document.getElementById('agent-run-btn');
@@ -2669,10 +2674,10 @@ function renderDetailScoutRisk(tokenAddress) {
   card.innerHTML = `
 <div class="label">Scout risk</div>
 <div class="score-row"><span class="score">${fmtScore(rs.score)}</span><span class="verdict ${verdictClass(rs.verdict)}">${rs.verdict}</span></div>
-<ul class="reasons">${rs.reasons.map(r => '<li>' + r + '</li>').join('')}</ul>
+<ul class="reasons">${rs.reasons.map(r => '<li>' + escHtml(r) + '</li>').join('')}</ul>
 ${breakdownBars(pool)}
 ${agentNotes(pool, rs)}
-<div class="muted" style="margin-top:6px;">From Scout pool: ${pool.name}</div>
+<div class="muted" style="margin-top:6px;">From Scout pool: ${escHtml(pool.name)}</div>
 `;
 }
 
@@ -2833,6 +2838,41 @@ async def healthz() -> dict:
     return {"ok": True}
 
 
+def _cg_upstream_error(exc: CoinGeckoError) -> JSONResponse | None:
+    """Map a CoinGecko failure to an honest API response. Returns None only
+    for a genuine 404, where the sample/404 handling should take over -
+    rate limits, upstream 5xx and network failures are NOT 'token not
+    found' and must never be reported as such."""
+    status = getattr(exc, "status", None)
+    if status == 404:
+        return None
+    if status == 429:
+        return JSONResponse({"error": "CoinGecko rate limit reached - please try again in a minute."}, status_code=429)
+    label = f"HTTP {status}" if status else "network error"
+    return JSONResponse({"error": f"CoinGecko is temporarily unavailable ({label}) - please try again shortly."}, status_code=502)
+
+
+# Best-effort protection for the public AI endpoints (per server instance):
+# a per-IP sliding window over the Gemini-backed routes, plus a short
+# cache of successful agent reports per token.
+_AI_RATE: dict[str, list[float]] = {}
+_AI_RATE_MAX = 12
+_AI_RATE_WINDOW = 300.0
+_AGENT_CACHE: dict[str, tuple[float, dict]] = {}
+_AGENT_CACHE_TTL = 120.0
+
+
+def _ai_rate_check(request: Request) -> JSONResponse | None:
+    ip = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    hits = [t for t in _AI_RATE.get(ip, []) if now - t < _AI_RATE_WINDOW]
+    if len(hits) >= _AI_RATE_MAX:
+        return JSONResponse({"error": "Too many AI requests from this address - please wait a few minutes."}, status_code=429)
+    hits.append(now)
+    _AI_RATE[ip] = hits
+    return None
+
+
 @app.get("/api/scout")
 async def api_scout() -> JSONResponse:
     try:
@@ -2852,7 +2892,10 @@ async def api_diligence(token_address: str) -> JSONResponse:
         memo = await fetch_token_diligence_live(token_address)
         extras = memo.pop("extras", None)
         return JSONResponse({"mode": "live", "token_address": token_address, "memo": memo, "extras": extras})
-    except CoinGeckoError:
+    except CoinGeckoError as exc:
+        upstream = _cg_upstream_error(exc)
+        if upstream is not None:
+            return upstream
         sample_memo = get_sample_token(token_address)
         if sample_memo is not None:
             memo_with_pools = dict(sample_memo)
@@ -2882,7 +2925,10 @@ async def api_token(token_address: str):
         memo = await fetch_token_diligence_live(token_address)
         mode = "live"
         memo.pop("extras", None)
-    except CoinGeckoError:
+    except CoinGeckoError as exc:
+        upstream = _cg_upstream_error(exc)
+        if upstream is not None:
+            return upstream
         sample_memo = get_sample_token(token_address)
         if sample_memo is None:
             return JSONResponse(
@@ -2971,7 +3017,10 @@ async def _gemini_share_explain(facts: dict) -> tuple:
 
 
 @app.post("/api/share/explain")
-async def api_share_explain(payload: dict):
+async def api_share_explain(payload: dict, request: Request):
+    limited = _ai_rate_check(request)
+    if limited is not None:
+        return limited
     coins_in = payload.get("coins") or []
     metric = payload.get("metric") or "share"
     if metric not in ("share", "price"):
@@ -3126,7 +3175,10 @@ async def _gemini_trends_explain(facts: dict) -> tuple:
 
 
 @app.post("/api/trends/explain")
-async def api_trends_explain(payload: dict):
+async def api_trends_explain(payload: dict, request: Request):
+    limited = _ai_rate_check(request)
+    if limited is not None:
+        return limited
     addresses = [a for a in (payload.get("addresses") or []) if isinstance(a, str) and a][:8]
     metric = payload.get("metric") or "price"
     rng = payload.get("range") or "24H"
@@ -3260,8 +3312,10 @@ def _build_signals(scored, memo, extras, holders_result, rpc_info=None):
     if share is not None:
         if share >= 50:
             risk.append(f"Top 10 holders control {share}% of supply - concentrated")
+        elif share >= 25:
+            unknowns.append(f"Top 10 holders hold {share}% of supply - concentration observed; context required (top wallets may include LP or exchange wallets)")
         else:
-            positive.append(f"Top 10 holders hold {share}% of supply (CoinGecko token info)")
+            positive.append(f"Top 10 holders hold {share}% of supply - lower concentration observed (CoinGecko token info)")
     else:
         unknowns.append("Holder concentration - not available from CoinGecko for this token")
     mint_auth = extras.get("mint_authority")
@@ -3366,7 +3420,8 @@ async def _gemini_explain(facts: dict) -> tuple[str | None, str | None]:
         "You are PoolScout's research agent. Using ONLY the facts in the JSON below, write a short "
         "research summary with exactly four short paragraphs headed 'Observation:', 'Interpretation:', "
         "'Risks:' and 'Limits:'. Never invent numbers or facts that are not in the JSON. If something "
-        "is listed under unknowns, state that it could not be verified. Do not give investment advice.\n\nFacts: "
+        "is listed under unknowns, state that it could not be verified. Do not give investment advice. "
+        "The positive_signals, risk_signals and unknowns lists are Python's classifications: repeat them faithfully - never present a positive signal as a risk or invent a new risk category; if you add an observation of your own, make clear it is your interpretation.\n\nFacts: "
         + _json.dumps(facts, default=str)
     )
     return await _gemini_generate(prompt)
@@ -3411,9 +3466,22 @@ async def _gemini_generate(prompt: str) -> tuple[str | None, str | None]:
 
 
 @app.post("/api/agent")
-async def api_agent(payload: dict) -> JSONResponse:
+async def api_agent(payload: dict, request: Request) -> JSONResponse:
+    limited = _ai_rate_check(request)
+    if limited is not None:
+        return limited
+    address = str((payload or {}).get("token_address") or "").strip()
+    cached = _AGENT_CACHE.get(address)
+    if cached and time.monotonic() - cached[0] < _AGENT_CACHE_TTL:
+        return JSONResponse(cached[1])
     try:
-        return await _run_agent(payload)
+        resp = await _run_agent(payload)
+        if resp.status_code == 200 and address:
+            try:
+                _AGENT_CACHE[address] = (time.monotonic(), json.loads(bytes(resp.body)))
+            except Exception:
+                pass
+        return resp
     except Exception as exc:  # surface the failure honestly instead of a bare 500
         return JSONResponse({"error": f"Agent failed: {type(exc).__name__}: {exc}"}, status_code=500)
 
@@ -3658,7 +3726,10 @@ async def _agent_pipeline(ctx: dict) -> JSONResponse:
         ctx["steps"].append(step)
     await _tool_risk_signals(ctx)
     facts = _agent_facts(ctx)
-    text, gemini_err = await _gemini_explain(facts)
+    if ctx.get("deadline") and time.monotonic() > ctx["deadline"] - 10:
+        text, gemini_err = None, "skipped to respect the 52s request deadline"
+    else:
+        text, gemini_err = await _gemini_explain(facts)
     if text:
         source = "gemini"
         ctx["steps"].append({"tool": "generate_explanation (Gemini)", "status": "ok", "detail": f"Google Gemini ({gemini_err})"})
@@ -3741,7 +3812,8 @@ async def _agent_fc(ctx: dict) -> JSONResponse:
     """Gemini function-calling loop: the model plans the investigation,
     chooses and orders the tools, and writes the summary from the tool
     results. Python executes every tool and computes every number. Tool
-    calls returned in the same turn run in parallel."""
+    calls returned in the same turn run in dependency stages (overview,
+    then data collection in parallel, then the risk calculation)."""
     address = ctx["address"]
     brief = (
         "You are PoolScout's research agent investigating the Solana token "
@@ -3750,7 +3822,8 @@ async def _agent_fc(ctx: dict) -> JSONResponse:
         "(holder concentration, a direct on-chain mint check and price history are all optional - use your judgement about what the evidence so far calls for). "
         "You may call several tools in one turn when they are independent. Call calculate_risk_signals before finishing. "
         "Then write the final research summary as plain text with exactly four short paragraphs headed 'Observation:', 'Interpretation:', 'Risks:' and 'Limits:'. "
-        "Use ONLY numbers returned by the tools; never invent figures. If a tool reports something unavailable, say it could not be verified. Do not give investment advice."
+        "Use ONLY numbers returned by the tools; never invent figures. If a tool reports something unavailable, say it could not be verified. Do not give investment advice. "
+        "The signals returned by calculate_risk_signals are Python's classifications: repeat them faithfully - never present a positive signal as a risk or invent a new risk category; if you add an observation of your own, make clear it is your interpretation."
     )
     contents = [{"role": "user", "parts": [{"text": brief}]}]
     ctx["steps"].append(
@@ -3803,7 +3876,18 @@ async def _agent_fc(ctx: dict) -> JSONResponse:
                     {"available": False, "reason": f"tool error: {type(exc).__name__}"},
                 )
 
-        executed = await asyncio.gather(*[_exec(c) for c in calls])
+        # Dependency stages run in order; calls inside a stage run in
+        # parallel. The backend - not the model's good behaviour - enforces
+        # that the overview lands before data collection, and data
+        # collection before the risk calculation.
+        _STAGE = {"get_token_overview": 0, "get_top_holders": 1, "get_mint_authorities": 1, "get_pool_ohlcv": 1, "calculate_risk_signals": 2}
+        executed = [None] * len(calls)
+        for _stage in (0, 1, 2):
+            _idx = [i for i, c in enumerate(calls) if _STAGE.get(c.get("name") or "", 1) == _stage]
+            if _idx:
+                _results = await asyncio.gather(*[_exec(calls[i]) for i in _idx])
+                for _i, _r in zip(_idx, _results):
+                    executed[_i] = _r
         responses = []
         for call, (step, result) in zip(calls, executed):
             ctx["steps"].append(step)
@@ -3826,6 +3910,11 @@ async def _run_agent(payload: dict) -> JSONResponse:
         {"error": "Token not found on CoinGecko and this address is not one of the built-in SAMPLE tokens."},
         status_code=404,
     )
+    # One global deadline for the whole request (the Vercel function limit
+    # is 60s): the FC loop gets at most 35s and always leaves room for the
+    # pipeline, and the pipeline skips its Gemini call when the deadline is
+    # close so the request can never overrun.
+    started = time.monotonic()
     fc_error = None
     if os.environ.get("GEMINI_API_KEY"):
         try:
@@ -3837,6 +3926,7 @@ async def _run_agent(payload: dict) -> JSONResponse:
         except _FCUnavailable as exc:
             fc_error = str(exc)[:220]
     ctx = _agent_ctx(address)
+    ctx["deadline"] = started + 52
     if fc_error:
         ctx["steps"].append(
             {"tool": "agent_planning (Gemini function calling)", "status": "unavailable", "detail": f"Loop unavailable ({fc_error}) - deterministic pipeline used"}
