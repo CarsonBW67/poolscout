@@ -746,6 +746,9 @@ input[type="text"], select.trends-select {
   border: 1px solid rgba(255,255,255,0.6);
 }
 thead th { background: rgba(255,255,255,0.35); }
+
+.agent-notes { margin-top: 12px; display: grid; gap: 5px; font-size: 12.5px; line-height: 1.5; background: rgba(255,255,255,0.4); border: 1px solid rgba(255,255,255,0.6); border-radius: 10px; padding: 10px 12px; }
+.agent-notes-title { font-weight: 800; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--gold-ink); }
 </style>
 </head>
 <body>
@@ -767,7 +770,7 @@ thead th { background: rgba(255,255,255,0.35); }
 <p class="hero-tagline">Solana new-pool risk scout &amp; token due-diligence agent.</p>
 <div class="hero-stats" id="hero-stats">
 <div class="hero-stat"><div class="hero-stat-num" id="hero-stat-pools">0</div><div class="hero-stat-label">Pools scouted</div></div>
-<div class="hero-stat"><div class="hero-stat-num" id="hero-stat-worth">0</div><div class="hero-stat-label">Worth a look</div></div>
+<div class="hero-stat"><div class="hero-stat-num" id="hero-stat-worth">0</div><div class="hero-stat-label">Lower risk signals</div></div>
 <div class="hero-stat"><div class="hero-stat-num" id="hero-stat-mode">—</div><div class="hero-stat-label">Data mode</div></div>
 </div>
 </div>
@@ -788,9 +791,9 @@ thead th { background: rgba(255,255,255,0.35); }
 <span class="muted" id="scout-status">Loading…</span>
 <div class="filter-group" id="scout-filter-group">
 <button class="active" data-filter="all" onclick="setVerdictFilter('all', this)">All</button>
-<button data-filter="worth" onclick="setVerdictFilter('worth', this)">Worth a look</button>
-<button data-filter="speculative" onclick="setVerdictFilter('speculative', this)">Speculative</button>
-<button data-filter="avoid" onclick="setVerdictFilter('avoid', this)">Avoid</button>
+<button data-filter="worth" onclick="setVerdictFilter('worth', this)">Lower risk signals</button>
+<button data-filter="speculative" onclick="setVerdictFilter('speculative', this)">Mixed risk signals</button>
+<button data-filter="avoid" onclick="setVerdictFilter('avoid', this)">Higher risk signals</button>
 </div>
 </div>
 <div class="criteria-bar" id="criteria-bar">
@@ -800,7 +803,7 @@ thead th { background: rgba(255,255,255,0.35); }
 <label><input type="checkbox" data-crit="volume" checked onchange="toggleCriterion(this)"> Volume</label>
 <label><input type="checkbox" data-crit="activity" checked onchange="toggleCriterion(this)"> Activity</label>
 <label><input type="checkbox" data-crit="data" checked onchange="toggleCriterion(this)"> Data</label>
-<span class="muted criteria-note">Untick a factor to exclude it from the score — default is all on, the current criteria.</span>
+<span class="muted criteria-note">Untick a factor to exclude it from the score — default is all on, the current criteria. Scores summarise observed risk signals from public market data — not investment advice.</span>
 </div>
 <div class="table-wrap reveal">
 <table>
@@ -993,15 +996,15 @@ if (!Number.isInteger(num)) return num.toLocaleString(undefined, {maximumFractio
 return num.toLocaleString();
 }
 function verdictClass(verdict) {
-if (verdict === 'Worth a look') return 'worth';
-if (verdict === 'Speculative') return 'speculative';
+if (verdict === 'Lower risk signals') return 'worth';
+if (verdict === 'Mixed risk signals') return 'speculative';
 return 'avoid';
 }
 function verdictMatchesFilter(verdict) {
 if (scoutFilter === 'all') return true;
-if (scoutFilter === 'worth') return verdict === 'Worth a look';
-if (scoutFilter === 'speculative') return verdict === 'Speculative';
-if (scoutFilter === 'avoid') return verdict !== 'Worth a look' && verdict !== 'Speculative';
+if (scoutFilter === 'worth') return verdict === 'Lower risk signals';
+if (scoutFilter === 'speculative') return verdict === 'Mixed risk signals';
+if (scoutFilter === 'avoid') return verdict !== 'Lower risk signals' && verdict !== 'Mixed risk signals';
 return true;
 }
 function setVerdictFilter(filter, btnEl) {
@@ -1085,7 +1088,7 @@ function rescore(pool) {
   let score = 100;
   BREAKDOWN_LABELS.forEach(([k]) => { if (scoringCriteria[k]) score += (bd[k] || 0); });
   score = Math.max(0, Math.min(100, score));
-  const verdict = score >= 70 ? 'Worth a look' : (score >= 40 ? 'Speculative' : 'Avoid');
+  const verdict = score >= 70 ? 'Lower risk signals' : (score >= 40 ? 'Mixed risk signals' : 'Higher risk signals');
   const cats = pool.reason_categories || [];
   let reasons = (pool.reasons || []).filter((r, i) => { const c = cats[i]; return !c || c === 'all' || scoringCriteria[c]; });
   if (reasons.length === 0) reasons = ['No risk signals triggered'];
@@ -1139,9 +1142,9 @@ try {
 const res = await fetch('/api/scout');
 const data = await res.json();
 setSampleBanner(data.mode === 'sample');
-status.textContent = data.mode === 'live'
-? 'Live from CoinGecko · ' + data.pools.length + ' pools'
-: 'SAMPLE data · ' + data.pools.length + ' pools';
+const __now = new Date();
+const __ts = String(__now.getHours()).padStart(2, '0') + ':' + String(__now.getMinutes()).padStart(2, '0') + ':' + String(__now.getSeconds()).padStart(2, '0');
+status.textContent = (data.mode === 'live' ? 'Live from CoinGecko' : 'SAMPLE data') + ' · ' + data.pools.length + ' pools · updated ' + __ts;
 scoutData = data.pools;
 updateHeroStats(data);
 renderScoutTable();
@@ -1153,7 +1156,7 @@ body.innerHTML = '<tr class="empty-row"><td colspan="8" class="empty-state"><spa
 }
 function updateHeroStats(data) {
 const pools = data.pools || [];
-const worthCount = pools.filter(p => p.verdict === 'Worth a look').length;
+const worthCount = pools.filter(p => p.verdict === 'Lower risk signals').length;
 animateCount(document.getElementById('hero-stat-pools'), pools.length);
 animateCount(document.getElementById('hero-stat-worth'), worthCount);
 const modeEl = document.getElementById('hero-stat-mode');
@@ -1926,6 +1929,34 @@ function renderDetailPoolsTable(pools) {
 `).join('');
 }
 
+
+const AGENT_INTERPRETATIONS = {
+  liquidity: 'Thin liquidity means prices can move sharply on small trades, and exiting a position may be costly.',
+  age: 'Very new pools have little track record; early trading is often dominated by launch speculation.',
+  volume: 'Unusual volume relative to liquidity can reflect genuine interest or artificial activity - the ratio alone cannot distinguish the two.',
+  activity: 'One-sided buy/sell flow can reflect one-directional demand; it is not, on its own, evidence of manipulation.',
+  data: 'Missing market data limits what can be checked; unknown is not the same as safe.'
+};
+function agentNotes(pool, rs) {
+  const bd = pool.breakdown || {};
+  let topKey = null, topVal = 0;
+  BREAKDOWN_LABELS.forEach(([k]) => { if (scoringCriteria[k] && (bd[k] || 0) < topVal) { topVal = bd[k]; topKey = k; } });
+  let obs, interp;
+  if (topKey) {
+    const label = BREAKDOWN_LABELS.find(([k]) => k === topKey)[1];
+    obs = 'Score ' + rs.score + ' (' + rs.verdict + '). Strongest signal: ' + label + ' ' + topVal + '.';
+    interp = AGENT_INTERPRETATIONS[topKey];
+  } else {
+    obs = 'Score ' + rs.score + ' (' + rs.verdict + '). No deductions under the currently selected criteria.';
+    interp = 'No strong risk signals appear in the available market data for this pool.';
+  }
+  const limits = 'This is a single-point-in-time snapshot of public market data. PoolScout does not check holder concentration, mint or freeze authority, or contract code, so a high score cannot rule out those risks.';
+  return '<div class="agent-notes"><div class="agent-notes-title">Agent notes</div>' +
+    '<div><strong>Observation:</strong> ' + obs + '</div>' +
+    '<div><strong>Interpretation:</strong> ' + interp + '</div>' +
+    '<div><strong>Limits:</strong> ' + limits + '</div></div>';
+}
+
 function renderDetailScoutRisk(tokenAddress) {
   const card = document.getElementById('detail-scout-risk-card');
   const matches = (scoutData || []).filter(p => p.token_address === tokenAddress);
@@ -1942,6 +1973,7 @@ function renderDetailScoutRisk(tokenAddress) {
 <div class="score-row"><span class="score">${fmtScore(rs.score)}</span><span class="verdict ${verdictClass(rs.verdict)}">${rs.verdict}</span></div>
 <ul class="reasons">${rs.reasons.map(r => '<li>' + r + '</li>').join('')}</ul>
 ${breakdownBars(pool)}
+${agentNotes(pool, rs)}
 <div class="muted" style="margin-top:6px;">From Scout pool: ${pool.name}</div>
 `;
 }
