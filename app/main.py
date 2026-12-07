@@ -3826,14 +3826,22 @@ async def _run_agent(payload: dict) -> JSONResponse:
         {"error": "Token not found on CoinGecko and this address is not one of the built-in SAMPLE tokens."},
         status_code=404,
     )
+    fc_error = None
     if os.environ.get("GEMINI_API_KEY"):
         try:
             return await asyncio.wait_for(_agent_fc(_agent_ctx(address)), timeout=35)
         except _AgentNotFound:
             return not_found
-        except (_FCUnavailable, asyncio.TimeoutError):
-            pass  # fall through to the deterministic pipeline
+        except asyncio.TimeoutError:
+            fc_error = "function-calling loop exceeded its 35s budget"
+        except _FCUnavailable as exc:
+            fc_error = str(exc)[:220]
+    ctx = _agent_ctx(address)
+    if fc_error:
+        ctx["steps"].append(
+            {"tool": "agent_planning (Gemini function calling)", "status": "unavailable", "detail": f"Loop unavailable ({fc_error}) - deterministic pipeline used"}
+        )
     try:
-        return await _agent_pipeline(_agent_ctx(address))
+        return await _agent_pipeline(ctx)
     except _AgentNotFound:
         return not_found
