@@ -80,6 +80,10 @@ to verify against the git history of this repository.
   lines drawn over the charts (equal-share boundaries on the pie, a single
   "avg · Nx" tag under the last bar); both chart cards gained the glass
   sheen sweep and hover data tooltips.
+- README screenshots refreshed to the current light Liquid Glass UI
+  (the old set still showed the retired dark theme) and extended from
+  three to six: Scout, token detail, Diligence memo, Research Agent
+  report, Trends and Share - all captured with live CoinGecko data.
 - Trends sort arrows now sit in their own span with a small gap after
   the header text and fade in gradually only while the mouse hovers the
   header row, instead of sitting permanently next to the label.
