@@ -36,6 +36,7 @@ ENDPOINTS = {
     "token_data": f"/onchain/networks/{NETWORK}/tokens/{{address}}",
     "token_pools": f"/onchain/networks/{NETWORK}/tokens/{{address}}/pools",
     "pool_ohlcv": f"/onchain/networks/{NETWORK}/pools/{{pool_address}}/ohlcv/{{timeframe}}",
+    "top_holders": f"/onchain/networks/{NETWORK}/tokens/{{address}}/top_holders",
 }
 REQUEST_TIMEOUT_SECONDS = 10.0
 
@@ -250,6 +251,14 @@ async def fetch_token_diligence_live(address: str) -> dict:
     def field(value: Any, source_path: str) -> dict:
         return {"value": value if value is not None else "n/a", "source": source_path}
 
+    holders_obj = info_attrs.get("holders") if isinstance(info_attrs.get("holders"), dict) else None
+    extras = {
+        "holders_count": holders_obj.get("count") if holders_obj else None,
+        "holders_distribution": holders_obj.get("distribution_percentage") if holders_obj else None,
+        "mint_authority": info_attrs.get("mint_authority"),
+        "freeze_authority": info_attrs.get("freeze_authority"),
+    }
+
     return {
         "name": field(_attr(info_attrs, "name") or _attr(data_attrs, "name"), info_path),
         "symbol": field(_attr(info_attrs, "symbol") or _attr(data_attrs, "symbol"), info_path),
@@ -269,8 +278,37 @@ async def fetch_token_diligence_live(address: str) -> dict:
         "websites": field(_attr(info_attrs, "websites"), info_path),
         "pools_found": field(len(pools_data), pools_path),
         "pools": normalized_pools,
+        "extras": extras,
     }
 
+
+
+async def fetch_top_holders_live(address: str) -> dict:
+    """Fetch the top token holders for one Solana token address.
+
+    Returns {"source", "holders": [{address, amount, percentage}...],
+    "top10_share_pct"}. Raises CoinGeckoError when the endpoint is
+    unavailable (plan, network support, or no holder data for the token).
+    """
+    path = ENDPOINTS["top_holders"].format(address=address)
+    payload = await _get(path)
+    items = payload.get("data") or []
+    holders: list[dict] = []
+    for item in items[:10]:
+        attrs = item.get("attributes", {}) if isinstance(item, dict) else {}
+        holders.append(
+            {
+                "address": attrs.get("address"),
+                "amount": _to_float(attrs.get("amount")),
+                "percentage": _to_float(attrs.get("percentage")),
+            }
+        )
+    pcts = [h["percentage"] for h in holders if h["percentage"] is not None]
+    return {
+        "source": path,
+        "holders": holders,
+        "top10_share_pct": round(sum(pcts), 2) if pcts else None,
+    }
 
 # ---------------------------------------------------------------------------
 # SAMPLE DATA — realistic but clearly-labelled fallback used whenever live
