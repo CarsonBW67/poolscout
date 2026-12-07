@@ -266,8 +266,10 @@ async def fetch_token_diligence_live(address: str) -> dict:
         "price_usd": field(_to_float(_attr(data_attrs, "price_usd")), data_path),
         "market_cap_usd": field(_to_float(_attr(data_attrs, "market_cap_usd")), data_path),
         "fdv_usd": field(_to_float(_attr(data_attrs, "fdv_usd")), data_path),
-        "liquidity_usd": field(
-            _to_float(_attr(data_attrs, "total_reserve_in_usd")) or best_pool_liquidity, data_path
+        "liquidity_usd": (
+            field(_to_float(_attr(data_attrs, "total_reserve_in_usd")), data_path)
+            if _to_float(_attr(data_attrs, "total_reserve_in_usd")) is not None
+            else field(best_pool_liquidity, pools_path)
         ),
         "volume_24h_usd": field(
             _to_float(volume_usd.get("h24") if isinstance(volume_usd, dict) else None), data_path
