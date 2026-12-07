@@ -199,6 +199,18 @@ curl -X POST https://poolscout-fawn.vercel.app/api/agent -H 'Content-Type: appli
 
 ![Diligence memo for Bonk](screenshots/diligence-memo.png)
 
+**Research Agent — visible tool steps, risk / positive / unknown signals, and a Gemini-written summary grounded in the computed facts (Bonk):**
+
+![Research Agent report](screenshots/agent-report.png)
+
+**Trends — comparing pools over time (live OHLCV), with a sortable results table:**
+
+![Trends comparison](screenshots/trends.png)
+
+**Share — market share & compare: pie and multiples bars with the market-average overlay:**
+
+![Market Share and Compare](screenshots/share.png)
+
 ## Project layout
 
 ```
