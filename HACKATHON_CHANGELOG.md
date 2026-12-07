@@ -80,6 +80,22 @@ to verify against the git history of this repository.
   lines drawn over the charts (equal-share boundaries on the pie, a single
   "avg · Nx" tag under the last bar); both chart cards gained the glass
   sheen sweep and hover data tooltips.
+- Reliability fixes from an external code audit: Data Confidence now
+  requires BOTH buy and sell counts before the field counts as present
+  (it previously checked buys only, so a pool missing sell data could
+  still show High 5/5); the Diligence liquidity field now attributes
+  its source to the pools endpoint when the value falls back to the
+  best pool's reserve instead of always citing the token-data
+  endpoint; /api/solana returns 404 only for a genuinely missing
+  account, 400 for a non-mint account and 502 for upstream RPC
+  failures; the Gemini model chain tries the model that works with
+  current keys first, so a successful call no longer pays for two
+  failed attempts; holder count alone is no longer listed as a
+  positive signal (it is data availability, already reflected in Data
+  Confidence); Share labels now say "liquidity share among selected
+  pools" / "unit price comparison" instead of the broader "market
+  share"; a Python SyntaxWarning from a JS regex escape in the
+  embedded page is fixed.
 - README screenshots refreshed to the current light Liquid Glass UI
   (the old set still showed the retired dark theme) and extended from
   three to six: Scout, token detail, Diligence memo, Research Agent
