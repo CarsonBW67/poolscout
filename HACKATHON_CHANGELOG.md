@@ -80,3 +80,10 @@ to verify against the git history of this repository.
   lines drawn over the charts (equal-share boundaries on the pie, a single
   "avg · Nx" tag under the last bar); both chart cards gained the glass
   sheen sweep and hover data tooltips.
+- Share graphics pass: the chart graphics themselves are glass now (a
+  radial glass highlight over the pie, glass-gradient bar fills) with
+  hover light-and-shadow instead of a card sheen sweep; the
+  market-average button uses the AI-investigation red glass material when
+  on and colourless glass when off; the metric switch thumb is positioned
+  from measured element rects (pixel-exact) and re-measured on resize and
+  font load.
