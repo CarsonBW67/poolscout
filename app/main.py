@@ -2473,10 +2473,10 @@ def _rules_explain(facts: dict) -> str:
     return f"Observation: {obs}\nInterpretation: {interp}\nRisks: {risks}\nLimits: {limits}"
 
 
-async def _gemini_explain(facts: dict) -> str | None:
+async def _gemini_explain(facts: dict) -> tuple[str | None, str | None]:
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
-        return None
+        return None, "GEMINI_API_KEY not set"
     import json as _json
 
     prompt = (
@@ -2497,13 +2497,13 @@ async def _gemini_explain(facts: dict) -> str | None:
                 },
             )
         if resp.status_code != 200:
-            return None
+            return None, ("HTTP %s: %s" % (resp.status_code, resp.text[:160])).replace(api_key, "***")
         data = resp.json()
         parts = data["candidates"][0]["content"]["parts"]
         text = "".join(part.get("text", "") for part in parts).strip()
-        return text or None
-    except Exception:
-        return None
+        return (text or None), (None if text else "empty response")
+    except Exception as exc:
+        return None, ("%s: %s" % (type(exc).__name__, str(exc)[:120])).replace(api_key, "***")
 
 
 @app.post("/api/agent")
@@ -2581,14 +2581,14 @@ async def _run_agent(payload: dict) -> JSONResponse:
         "unknowns": signals["unknowns"],
         "data_confidence": confidence["level"],
     }
-    text = await _gemini_explain(facts)
+    text, gemini_err = await _gemini_explain(facts)
     if text:
         source = "gemini"
         steps.append({"tool": "generate_explanation (Gemini)", "status": "ok", "detail": "Google Gemini"})
     else:
         text = _rules_explain(facts)
         source = "rules"
-        steps.append({"tool": "generate_explanation (rule-based)", "status": "ok", "detail": "Gemini not configured or unavailable"})
+        steps.append({"tool": "generate_explanation (rule-based)", "status": "ok", "detail": f"Gemini unavailable ({gemini_err}) - rule-based summary used"})
     return JSONResponse(
         {
             "mode": mode,
