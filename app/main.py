@@ -302,7 +302,18 @@ tr.imported-row { background: linear-gradient(90deg, rgba(139, 92, 246, 0.10), r
 .share-bar-track { position: relative; height: 22px; border-radius: 8px; background: rgba(20, 20, 40, 0.06); }
 .share-bar-fill { height: 100%; border-radius: 8px; -webkit-backdrop-filter: blur(6px) saturate(1.6); backdrop-filter: blur(6px) saturate(1.6); }
 .share-avg-line { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 2px dashed rgba(60, 60, 80, 0.75); }
-.share-avg-tag { position: absolute; top: -16px; transform: translateX(-50%); font-size: 10px; color: rgba(60, 60, 80, 0.85); white-space: nowrap; }
+.share-avg-tag { position: absolute; top: calc(100% + 3px); transform: translateX(-50%); font-size: 10.5px; font-weight: 700; color: #14141c; white-space: nowrap; }
+.share-avg-line { border-left: 3px dashed #14141c; }
+#share-bars { padding-bottom: 22px; }
+.glass-note { color: rgba(86, 90, 106, 0.95); text-shadow: 0 1px 0 rgba(255, 255, 255, 0.65); letter-spacing: 0.01em; }
+#share-pie-legend { color: rgba(86, 90, 106, 0.95); }
+.glass-switch { position: relative; }
+.glass-switch button { position: relative; z-index: 1; transition: color 0.3s ease; }
+.glass-switch button.active { background: transparent; box-shadow: none; }
+.switch-thumb { position: absolute; top: 3px; bottom: 3px; left: 0; width: 0; border-radius: 999px; background: linear-gradient(135deg, rgba(255, 36, 36, 0.88), rgba(213, 0, 44, 0.84)); box-shadow: 0 4px 14px rgba(230, 0, 40, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.5); transition: transform 0.38s cubic-bezier(0.6, 0, 0.2, 1.4), width 0.38s ease; pointer-events: none; }
+.share-chart-card { position: relative; overflow: hidden; }
+.share-chart-card::after { content: ''; position: absolute; top: 0; bottom: 0; left: -80%; width: 55%; background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.55), transparent); transform: skewX(-18deg); transition: left 0.9s var(--ease); pointer-events: none; }
+.share-chart-card:hover::after { left: 130%; }
 input[type="text"] {
 background: var(--panel);
 border: 1px solid var(--border);
@@ -885,9 +896,8 @@ thead th { background: rgba(255,255,255,0.35); }
 <option value="age">Age</option>
 <option value="price">Price</option>
 </select></label>
-<button class="ghost" type="button" onclick="toggleImportPanel()">Import coin</button>
 </div>
-<div class="import-panel" id="import-panel" style="display:none">
+<div class="import-panel" id="import-panel">
 <input type="text" id="import-address" placeholder="Paste a Solana token address (contract address) to import any coin">
 <button class="ai-run-btn" type="button" onclick="importCoin()">Import</button>
 <span class="muted" id="import-status">Imported coins are marked in violet and stay saved in this browser.</span>
@@ -988,17 +998,17 @@ thead th { background: rgba(255,255,255,0.35); }
 <div class="toolbar">
 <span class="label" style="font-size:15px;color:var(--text);text-transform:none;letter-spacing:0;">Market Share &amp; Compare</span>
 <div class="glass-switch" role="group" aria-label="Share metric">
+<span class="switch-thumb" id="share-switch-thumb"></span>
 <button id="share-mode-share" class="active" type="button" onclick="setShareMetric('share')">Market share</button>
 <button id="share-mode-price" type="button" onclick="setShareMetric('price')">Value (price)</button>
 </div>
-<button class="ghost" type="button" id="share-avg-btn" onclick="toggleShareAverage()">Market average: On</button>
 <button class="ai-run-btn" type="button" onclick="renderShare()">Compare</button>
 <button class="ai-run-btn" type="button" id="share-ai-btn" onclick="runShareAI()">Run AI investigation</button>
-<span class="muted" id="share-status">Pick coins below — the same selection as Trends.</span>
+<span class="muted glass-note" id="share-status">Pick coins below — the same selection as Trends.</span>
 </div>
 <div class="table-wrap trends-pool-picker reveal">
 <div class="trends-pool-picker-header">
-<span class="label">Select coins (max 8, shared with Trends)</span>
+<span class="label glass-note">Select coins (max 8, shared with Trends)</span>
 </div>
 <div class="picker-controls">
 <div class="filter-group" id="share-source-filter">
@@ -1015,13 +1025,17 @@ thead th { background: rgba(255,255,255,0.35); }
 <div id="share-pool-list" class="muted">Load the Scout tab first to populate coins.</div>
 </div>
 <div class="share-grid">
-<div class="table-wrap reveal">
-<div class="label">Share pie — dashed overlay is the market average (equal share)</div>
+<div class="table-wrap reveal share-chart-card">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+<div class="label glass-note">Share pie — thick black dashed lines mark the market average (equal share)</div>
+<button class="ghost" type="button" id="share-avg-btn" onclick="toggleShareAverage()">Market average: On</button>
+</div>
 <svg id="share-pie" width="100%" height="280" viewBox="0 0 280 280"></svg>
 <div id="share-pie-legend"></div>
+<div class="trends-tooltip" id="share-pie-tooltip" style="display:none;"></div>
 </div>
-<div class="table-wrap reveal" style="position:relative;">
-<div class="label">Multiples — smallest selected coin counts as 100%</div>
+<div class="table-wrap reveal share-chart-card">
+<div class="label glass-note">Multiples — smallest selected coin counts as 100%</div>
 <div id="share-bars"></div>
 <div class="trends-tooltip" id="share-tooltip" style="display:none;"></div>
 </div>
@@ -1596,11 +1610,19 @@ let showShareAverage = true;
 let shareSourceFilter = 'all';
 let shareSortMode = 'default';
 
-function initShare() { loadPersisted(); renderSharePicker(); renderShare(); }
+function initShare() { loadPersisted(); renderSharePicker(); renderShare(); requestAnimationFrame(moveShareThumb); }
+function moveShareThumb() {
+const active = document.querySelector('.glass-switch button.active');
+const thumb = document.getElementById('share-switch-thumb');
+if (!active || !thumb) return;
+thumb.style.width = active.offsetWidth + 'px';
+thumb.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+}
 function setShareMetric(mode) {
 shareMetric = mode;
 document.getElementById('share-mode-share').classList.toggle('active', mode === 'share');
 document.getElementById('share-mode-price').classList.toggle('active', mode === 'price');
+moveShareThumb();
 renderShare();
 }
 function toggleShareAverage() {
@@ -1675,23 +1697,39 @@ slices = entries.map((x, i) => ({ label: x.pool.name, value: x.value, color: TRE
 const sliceTotal = slices.reduce((a, x) => a + x.value, 0) || 1;
 const cx = 140, cy = 140;
 let svg = '';
-if (showShareAverage) {
-const n = slices.length;
-for (let i = 0; i < n; i++) {
-const d = pieWedgePath(cx, cy, 116, i * 360 / n, (i + 1) * 360 / n);
-svg += d ? '<path d="' + d + '" fill="rgba(90, 90, 110, 0.16)" stroke="rgba(60, 60, 80, 0.75)" stroke-width="1.2" stroke-dasharray="5 4"></path>'
-: '<circle cx="' + cx + '" cy="' + cy + '" r="116" fill="rgba(90, 90, 110, 0.16)" stroke="rgba(60, 60, 80, 0.75)" stroke-width="1.2" stroke-dasharray="5 4"></circle>';
-}
-}
 let angle = 0;
 slices.forEach(sl => {
 const sweep = sl.value / sliceTotal * 360;
+const pctTxt = (sl.value / sliceTotal * 100).toFixed(2);
+const valTxt = shareMetric === 'share' ? fmtUsd(sl.value) + ' liquidity' : 'price ' + fmtPrice(sl.value);
+const tip = escHtml(sl.label + ' — ' + pctTxt + '% · ' + valTxt);
 const d = pieWedgePath(cx, cy, 102, angle, angle + sweep);
-svg += d ? '<path d="' + d + '" fill="' + sl.color + '" fill-opacity="0.88" stroke="#ffffff" stroke-width="1.5"></path>'
-: '<circle cx="' + cx + '" cy="' + cy + '" r="102" fill="' + sl.color + '" fill-opacity="0.88"></circle>';
+svg += d ? '<path data-tip="' + tip + '" d="' + d + '" fill="' + sl.color + '" fill-opacity="0.88" stroke="#ffffff" stroke-width="1.5"></path>'
+: '<circle data-tip="' + tip + '" cx="' + cx + '" cy="' + cy + '" r="102" fill="' + sl.color + '" fill-opacity="0.88"></circle>';
 angle += sweep;
 });
+if (showShareAverage && slices.length > 1) {
+const n = slices.length;
+for (let i = 0; i < n; i++) {
+const a = (i * 360 / n - 90) * Math.PI / 180;
+const x = cx + 102 * Math.cos(a), y = cy + 102 * Math.sin(a);
+svg += '<line x1="' + cx + '" y1="' + cy + '" x2="' + x.toFixed(2) + '" y2="' + y.toFixed(2) + '" stroke="#14141c" stroke-width="2.6" stroke-dasharray="7 5"></line>';
+}
+}
 pieSvg.innerHTML = svg;
+const pieTip = document.getElementById('share-pie-tooltip');
+if (pieTip) {
+pieSvg.querySelectorAll('[data-tip]').forEach(el => {
+el.addEventListener('mousemove', e => {
+pieTip.style.display = '';
+pieTip.textContent = el.getAttribute('data-tip');
+const host = pieTip.parentElement.getBoundingClientRect();
+pieTip.style.left = (e.clientX - host.left + 12) + 'px';
+pieTip.style.top = (e.clientY - host.top + 12) + 'px';
+});
+el.addEventListener('mouseleave', () => { pieTip.style.display = 'none'; });
+});
+}
 legend.innerHTML = slices.map(sl => {
 const pct = (sl.value / sliceTotal * 100).toFixed(2);
 const valLabel = shareMetric === 'share' ? fmtUsd(sl.value) + ' liquidity' : 'price ' + fmtPrice(sl.value);
@@ -1710,7 +1748,7 @@ const sharePct = total > 0 ? (x.value / total * 100) : 0;
 const tip = shareMetric === 'share'
 ? x.pool.name + ' — liquidity ' + fmtUsd(x.pool.liquidity_usd) + ' · ' + sharePct.toFixed(2) + '% of selected · ' + mult.toFixed(2) + 'x the smallest'
 : x.pool.name + ' — price ' + fmtPrice(x.pool.price_usd) + ' · ' + mult.toFixed(2) + 'x the smallest';
-const avgLine = showShareAverage ? '<span class="share-avg-line" style="left:' + avgPct + '%;"><span class="share-avg-tag">avg</span></span>' : '';
+const avgLine = showShareAverage ? '<span class="share-avg-line" style="left:' + avgPct + '%;"></span>' + (i === entries.length - 1 ? '<span class="share-avg-tag" style="left:' + avgPct + '%;">avg · ' + (base > 0 ? (avg / base).toFixed(2) : '0') + 'x</span>' : '') : '';
 return '<div class="share-bar-row"><span>' + escHtml(x.pool.name) + '</span><div class="share-bar-track"><div class="share-bar-fill" data-tip="' + escHtml(tip) + '" style="width:' + widthPct + '%;background:' + color + ';"></div>' + avgLine + '</div><span>' + mult.toFixed(2) + 'x · ' + (base > 0 ? (x.value / base * 100).toFixed(0) : '0') + '%</span></div>';
 }).join('');
 const tooltip = document.getElementById('share-tooltip');
@@ -2258,8 +2296,14 @@ entry.target.classList.add('is-visible');
 observer.unobserve(entry.target);
 }
 });
-}, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+}, { threshold: 0, rootMargin: '0px 0px -40px 0px' });
 targets.forEach(el => observer.observe(el));
+setTimeout(() => {
+targets.forEach(el => {
+const r = el.getBoundingClientRect();
+if (r.top < window.innerHeight && r.bottom > 0) el.classList.add('is-visible');
+});
+}, 1200);
 }
 
 function initPageFlourishes() {
