@@ -3346,6 +3346,16 @@ def _rules_explain(facts: dict) -> str:
     return f"Observation: {obs}\nInterpretation: {interp}\nRisks: {risks}\nLimits: {limits}"
 
 
+def _thinking_config(model: str) -> dict:
+    """Gemini 3-series models ignore thinkingBudget and take a
+    thinkingLevel instead; 2.x models take the budget. Sending the
+    wrong one leaves Gemini 3 at its default (high) thinking level,
+    which makes every call - and every function-calling round - slow."""
+    if model.startswith("gemini-3") or model == "gemini-flash-latest":
+        return {"thinkingLevel": "low"}
+    return {"thinkingBudget": 512}
+
+
 async def _gemini_explain(facts: dict) -> tuple[str | None, str | None]:
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
@@ -3383,7 +3393,7 @@ async def _gemini_generate(prompt: str) -> tuple[str | None, str | None]:
                     params={"key": api_key},
                     json={
                         "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": {"thinkingBudget": 512}},
+                        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": _thinking_config(model)},
                     },
                 )
                 if resp.status_code != 200:
@@ -3713,7 +3723,7 @@ async def _gemini_fc_call(contents: list):
                     json={
                         "contents": contents,
                         "tools": [{"functionDeclarations": _FC_TOOLS}],
-                        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": {"thinkingBudget": 512}},
+                        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": _thinking_config(model)},
                     },
                 )
                 if resp.status_code != 200:
