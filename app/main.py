@@ -1037,7 +1037,7 @@ thead th { background: rgba(255,255,255,0.35); }
 <div class="share-grid">
 <div class="table-wrap reveal share-chart-card">
 <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-<div class="label glass-note">Share pie — thick black dashed lines mark the market average (equal share)</div>
+<div class="label glass-note">Share pie — each slice is that coin's share of the selected pools' total; thick black dashed lines mark the equal-share average</div>
 <button type="button" id="share-avg-btn" class="avg-on" onclick="toggleShareAverage()">Market average: On</button>
 </div>
 <svg id="share-pie" width="100%" height="280" viewBox="0 0 280 280"></svg>
@@ -1785,7 +1785,7 @@ tooltip.style.top = (e.clientY - host.top + 12) + 'px';
 });
 fill.addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
 });
-status.textContent = entries.length + ' coin(s) selected · metric: ' + (shareMetric === 'share' ? 'market share (liquidity)' : 'value (price)') + (showShareAverage ? ' · market average shown as dashed' : '');
+status.textContent = entries.length + ' coin(s) selected · metric: ' + (shareMetric === 'share' ? 'liquidity share among selected pools' : 'unit price comparison') + (showShareAverage ? ' · equal-share average shown as dashed' : '');
 }
 async function runShareAI() {
 const btn = document.getElementById('share-ai-btn');
@@ -2645,7 +2645,7 @@ function renderAgentReport(d) {
   const sigCol = (title, items, cls) => '<div class="sig-col"><h5 class="' + cls + '">' + title + '</h5>' + (items && items.length ? '<ul>' + items.map(i => '<li>' + escHtml(i) + '</li>').join('') + '</ul>' : '<p class="muted">None observed.</p>') + '</div>';
   const conf = d.data_confidence || {};
   const expl = String((d.explanation || {}).text || '').split('\\n').filter(l => l.trim()).map(l => {
-    const m = l.match(/^(Observation|Interpretation|Risks|Limits):\s*(.*)$/);
+    const m = l.match(/^(Observation|Interpretation|Risks|Limits):\\s*(.*)$/);
     return m ? '<p><strong>' + m[1] + ':</strong> ' + escHtml(m[2]) + '</p>' : '<p>' + escHtml(l) + '</p>';
   }).join('');
   return '<div class="agent-steps">' + stepChips + '</div>' +
@@ -2926,7 +2926,14 @@ async def api_solana(token_address: str):
         info = await fetch_mint_info_rpc(token_address)
         return JSONResponse({"mode": "live", "token_address": token_address, "mint": info})
     except SolanaRPCError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=404)
+        msg = str(exc)
+        if "account not found" in msg:
+            code = 404
+        elif "not an SPL token mint" in msg or "too short" in msg:
+            code = 400
+        else:
+            code = 502
+        return JSONResponse({"error": msg}, status_code=code)
 
 
 def _rules_share_explain(facts: dict) -> str:
@@ -3256,8 +3263,6 @@ def _build_signals(scored, memo, extras, holders_result, rpc_info=None):
             positive.append(f"Top 10 holders hold {share}% of supply (CoinGecko token info)")
     else:
         unknowns.append("Holder concentration - not available from CoinGecko for this token")
-    if extras.get("holders_count"):
-        positive.append(f"Holder count reported by CoinGecko: {extras['holders_count']}")
     mint_auth = extras.get("mint_authority")
     freeze_auth = extras.get("freeze_authority")
     if rpc_info is not None:
@@ -3279,6 +3284,12 @@ def _build_signals(scored, memo, extras, holders_result, rpc_info=None):
         risk.append("Freeze authority is still held - holder balances can be frozen")
     if rpc_info is None and not mint_auth and not freeze_auth:
         unknowns.append("Mint / freeze authority - not reported in token info")
+    _txns = scored.get("txns_24h") or {}
+    _buy_sell_present = (
+        True
+        if (_txns.get("buys") is not None and _txns.get("sells") is not None)
+        else None
+    )
     present = 0
     missing: list[str] = []
     if scored:
@@ -3287,7 +3298,7 @@ def _build_signals(scored, memo, extras, holders_result, rpc_info=None):
             ("pool age", scored.get("age_hours")),
             ("24h volume", scored.get("volume_24h_usd")),
             ("price", scored.get("price_usd")),
-            ("buy/sell counts", (scored.get("txns_24h") or {}).get("buys")),
+            ("buy/sell counts", _buy_sell_present),
         ]
         for name, value in checks:
             if value is not None:
@@ -3358,7 +3369,7 @@ async def _gemini_generate(prompt: str) -> tuple[str | None, str | None]:
         return None, "GEMINI_API_KEY not set"
     # Model availability differs per account (e.g. gemini-2.5-flash is closed
     # to new users), so try the current free-tier Flash models in order.
-    models = ["gemini-3-flash", "gemini-2.5-flash-lite", "gemini-3-flash-preview", "gemini-2.0-flash", "gemini-flash-latest"]
+    models = ["gemini-3-flash-preview", "gemini-3-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest"]
     last_err = "no model attempted"
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
