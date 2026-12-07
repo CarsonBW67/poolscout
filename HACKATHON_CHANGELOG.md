@@ -54,3 +54,7 @@ to verify against the git history of this repository.
   summary when no Gemini key is configured.
 - Holder concentration and mint/freeze authority are surfaced when
   CoinGecko reports them, and listed under **Unknowns** when it does not.
+- Token detail pools gained the same Diligence / + Trends actions as the
+  Scout list (pools added from a token page stay selected in Trends), and
+  Trends gained an **AI summary** that compares the selected pools in words,
+  written by Gemini from the chart data.
