@@ -280,6 +280,29 @@ button.primary:hover { opacity: 0.92; transform: translateY(-1px); box-shadow: v
 }
 .ai-run-btn:hover { transform: translateY(-1px); filter: saturate(1.15) brightness(1.05); box-shadow: 0 14px 32px rgba(230, 0, 40, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 -8px 16px rgba(120, 0, 20, 0.25); }
 .ai-run-btn:disabled { opacity: 0.65; cursor: wait; transform: none; }
+.discover-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0 4px; }
+.discover-bar input[type="text"] { flex: 1 1 220px; padding: 9px 14px; border-radius: 999px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.55); -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); color: var(--text); font-size: 13px; }
+.import-panel { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0 4px; padding: 12px 14px; border-radius: 16px; background: linear-gradient(135deg, rgba(139, 92, 246, 0.14), rgba(255, 255, 255, 0.5)); border: 1px solid rgba(139, 92, 246, 0.35); -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6); }
+.import-panel input[type="text"] { flex: 1 1 320px; padding: 9px 14px; border-radius: 999px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.7); color: var(--text); font-size: 13px; }
+.imported-badge { display: inline-block; margin-left: 8px; padding: 2px 9px; border-radius: 999px; font-size: 10px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: #5b21b6; background: linear-gradient(135deg, rgba(196, 181, 253, 0.65), rgba(139, 92, 246, 0.35)); border: 1px solid rgba(255, 255, 255, 0.6); -webkit-backdrop-filter: blur(10px) saturate(1.7); backdrop-filter: blur(10px) saturate(1.7); vertical-align: middle; }
+tr.imported-row { background: linear-gradient(90deg, rgba(139, 92, 246, 0.10), rgba(139, 92, 246, 0.03)); box-shadow: inset 3px 0 0 rgba(139, 92, 246, 0.65); }
+.like-btn { width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid rgba(120, 120, 140, 0.55); background: rgba(255, 255, 255, 0.45); -webkit-backdrop-filter: blur(10px) saturate(1.5); backdrop-filter: blur(10px) saturate(1.5); color: #8a8a99; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease; }
+.like-btn svg { width: 16px; height: 16px; }
+.like-btn svg path { fill: none; stroke: currentColor; stroke-width: 2; }
+.like-btn:hover { transform: translateY(-1px) scale(1.06); }
+.like-btn.liked { color: #ffffff; border-color: rgba(255, 255, 255, 0.6); background: linear-gradient(135deg, rgba(255, 36, 36, 0.88), rgba(213, 0, 44, 0.84)); box-shadow: 0 6px 18px rgba(230, 0, 40, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.55); }
+.like-btn.liked svg path { fill: #ffffff; stroke: #ffffff; }
+.picker-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0; }
+.glass-switch { display: inline-flex; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.5); border: 1px solid rgba(255, 255, 255, 0.6); -webkit-backdrop-filter: blur(14px) saturate(1.7); backdrop-filter: blur(14px) saturate(1.7); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7); }
+.glass-switch button { border: none; background: transparent; padding: 6px 14px; border-radius: 999px; font-weight: 700; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.glass-switch button.active { color: #ffffff; background: linear-gradient(135deg, rgba(255, 36, 36, 0.88), rgba(213, 0, 44, 0.84)); box-shadow: 0 4px 14px rgba(230, 0, 40, 0.35); }
+.share-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
+@media (max-width: 860px) { .share-grid { grid-template-columns: 1fr; } }
+.share-bar-row { display: grid; grid-template-columns: 110px 1fr 86px; gap: 10px; align-items: center; margin: 9px 0; font-size: 12.5px; }
+.share-bar-track { position: relative; height: 22px; border-radius: 8px; background: rgba(20, 20, 40, 0.06); }
+.share-bar-fill { height: 100%; border-radius: 8px; -webkit-backdrop-filter: blur(6px) saturate(1.6); backdrop-filter: blur(6px) saturate(1.6); }
+.share-avg-line { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 2px dashed rgba(60, 60, 80, 0.75); }
+.share-avg-tag { position: absolute; top: -16px; transform: translateX(-50%); font-size: 10px; color: rgba(60, 60, 80, 0.85); white-space: nowrap; }
 input[type="text"] {
 background: var(--panel);
 border: 1px solid var(--border);
@@ -823,6 +846,7 @@ thead th { background: rgba(255,255,255,0.35); }
 <button id="tab-btn-scout" class="active" onclick="showTab('scout')">Scout</button>
 <button id="tab-btn-diligence" onclick="showTab('diligence')">Diligence</button>
 <button id="tab-btn-trends" onclick="showTab('trends')">Trends</button>
+<button id="tab-btn-share" onclick="showTab('share')">Share</button>
 </nav>
 <main>
 <div class="page" style="padding:0;">
@@ -845,6 +869,28 @@ thead th { background: rgba(255,255,255,0.35); }
 <label><input type="checkbox" data-crit="activity" checked onchange="toggleCriterion(this)"> Activity</label>
 <label><input type="checkbox" data-crit="data" checked onchange="toggleCriterion(this)"> Data</label>
 <span class="muted criteria-note">Untick a factor to exclude it from the score — default is all on, the current criteria. Scores summarise observed risk signals from public market data — not investment advice.</span>
+</div>
+<div class="discover-bar">
+<input type="text" id="scout-search" placeholder="Search by coin name or symbol..." oninput="onScoutSearch(this.value)">
+<div class="filter-group" id="scout-source-filter">
+<button class="active" data-src="all" onclick="setSourceFilter('all', this)">All coins</button>
+<button data-src="imported" onclick="setSourceFilter('imported', this)">Imported</button>
+<button data-src="liked" onclick="setSourceFilter('liked', this)">Liked</button>
+</div>
+<label class="muted">Sort <select id="scout-sort-select" class="trends-select" onchange="onScoutSortSelect(this.value)">
+<option value="">Default</option>
+<option value="score">Score</option>
+<option value="liquidity">Liquidity</option>
+<option value="volume">24h Volume</option>
+<option value="age">Age</option>
+<option value="price">Price</option>
+</select></label>
+<button class="ghost" type="button" onclick="toggleImportPanel()">Import coin</button>
+</div>
+<div class="import-panel" id="import-panel" style="display:none">
+<input type="text" id="import-address" placeholder="Paste a Solana token address (contract address) to import any coin">
+<button class="ai-run-btn" type="button" onclick="importCoin()">Import</button>
+<span class="muted" id="import-status">Imported coins are marked in violet and stay saved in this browser.</span>
 </div>
 <div class="table-wrap reveal">
 <table>
@@ -897,6 +943,18 @@ thead th { background: rgba(255,255,255,0.35); }
 <span class="label">Select pools (max 8)</span>
 <button class="copy-btn" type="button" onclick="toggleAllTrendsPools()">Select all</button>
 </div>
+<div class="picker-controls">
+<div class="filter-group" id="trends-source-filter">
+<button class="active" data-src="all" onclick="setTrendsSourceFilter('all', this)">All</button>
+<button data-src="imported" onclick="setTrendsSourceFilter('imported', this)">Imported</button>
+<button data-src="liked" onclick="setTrendsSourceFilter('liked', this)">Liked</button>
+</div>
+<label class="muted">Sort <select id="trends-sort-select" class="trends-select" onchange="onTrendsSortSelect(this.value)">
+<option value="default">Default</option>
+<option value="price">Price</option>
+<option value="score">Score</option>
+</select></label>
+</div>
 <div id="trends-pool-list" class="muted">Load the Scout tab first to populate pools.</div>
 </div>
 <div id="trends-liquidity-strip" class="reveal"></div>
@@ -926,6 +984,53 @@ thead th { background: rgba(255,255,255,0.35); }
 </div>
 </section>
 </div>
+<section id="tab-share" class="tab-content">
+<div class="toolbar">
+<span class="label" style="font-size:15px;color:var(--text);text-transform:none;letter-spacing:0;">Market Share &amp; Compare</span>
+<div class="glass-switch" role="group" aria-label="Share metric">
+<button id="share-mode-share" class="active" type="button" onclick="setShareMetric('share')">Market share</button>
+<button id="share-mode-price" type="button" onclick="setShareMetric('price')">Value (price)</button>
+</div>
+<button class="ghost" type="button" id="share-avg-btn" onclick="toggleShareAverage()">Market average: On</button>
+<button class="ai-run-btn" type="button" onclick="renderShare()">Compare</button>
+<button class="ai-run-btn" type="button" id="share-ai-btn" onclick="runShareAI()">Run AI investigation</button>
+<span class="muted" id="share-status">Pick coins below — the same selection as Trends.</span>
+</div>
+<div class="table-wrap trends-pool-picker reveal">
+<div class="trends-pool-picker-header">
+<span class="label">Select coins (max 8, shared with Trends)</span>
+</div>
+<div class="picker-controls">
+<div class="filter-group" id="share-source-filter">
+<button class="active" data-src="all" onclick="setShareSourceFilter('all', this)">All</button>
+<button data-src="imported" onclick="setShareSourceFilter('imported', this)">Imported</button>
+<button data-src="liked" onclick="setShareSourceFilter('liked', this)">Liked</button>
+</div>
+<label class="muted">Sort <select id="share-sort-select" class="trends-select" onchange="onShareSortSelect(this.value)">
+<option value="default">Default</option>
+<option value="price">Price</option>
+<option value="score">Score</option>
+</select></label>
+</div>
+<div id="share-pool-list" class="muted">Load the Scout tab first to populate coins.</div>
+</div>
+<div class="share-grid">
+<div class="table-wrap reveal">
+<div class="label">Share pie — dashed overlay is the market average (equal share)</div>
+<svg id="share-pie" width="100%" height="280" viewBox="0 0 280 280"></svg>
+<div id="share-pie-legend"></div>
+</div>
+<div class="table-wrap reveal" style="position:relative;">
+<div class="label">Multiples — smallest selected coin counts as 100%</div>
+<div id="share-bars"></div>
+<div class="trends-tooltip" id="share-tooltip" style="display:none;"></div>
+</div>
+</div>
+<div class="memo-card wide reveal" id="share-ai-card" style="display:none">
+<div class="label">AI investigation <span class="muted" id="share-ai-source"></span></div>
+<div id="share-ai-output"></div>
+</div>
+</section>
 <section id="tab-detail" class="tab-content">
 <div class="detail-header reveal">
 <button class="detail-back-btn" type="button" onclick="backFromDetail()">&larr; Back</button>
@@ -1001,6 +1106,7 @@ document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('act
 document.querySelectorAll('nav.tabs button').forEach(el => el.classList.remove('active'));
 document.getElementById('tab-' + name).classList.add('active');
 document.getElementById('tab-btn-' + name).classList.add('active');
+if (name === 'share' && typeof initShare === 'function') initShare();
 }
 function setSampleBanner(isSample) {
 document.getElementById('sample-banner').style.display = isSample ? 'block' : 'none';
@@ -1071,6 +1177,7 @@ if (field === 'score') return rescore(pool).score;
 if (field === 'liquidity') return Number(pool.liquidity_usd) || 0;
 if (field === 'age') return Number(pool.age_hours) || 0;
 if (field === 'volume') return Number(pool.volume_24h_usd) || 0;
+if (field === 'price') return Number(pool.price_usd) || 0;
 return 0;
 }
 function updateSortIndicators() {
@@ -1151,6 +1258,119 @@ function toggleCriterion(cb) {
   scoringCriteria[cb.dataset.crit] = cb.checked;
   renderScoutTable();
 }
+// ---------------------------------------------------------------------------
+// Persistence (browser localStorage): imported coins and likes survive
+// reloads on the same device/browser. Search + source filter + unified sort
+// live in the discover bar; Trends and Share pickers share the same helpers.
+// ---------------------------------------------------------------------------
+const LS_IMPORTS_KEY = 'poolscout_imports_v1';
+const LS_LIKES_KEY = 'poolscout_likes_v1';
+let importedPools = [];
+let likedKeys = new Set();
+let persistedLoaded = false;
+let scoutSearchQuery = '';
+let scoutSourceFilter = 'all';
+let trendsSourceFilter = 'all';
+let trendsSortMode = 'default';
+
+function coinKey(p) { return (p && (p.token_address || p.address)) || ''; }
+function loadPersisted() {
+if (persistedLoaded) return;
+persistedLoaded = true;
+try { importedPools = JSON.parse(localStorage.getItem(LS_IMPORTS_KEY) || '[]'); } catch (e) { importedPools = []; }
+try { likedKeys = new Set(JSON.parse(localStorage.getItem(LS_LIKES_KEY) || '[]')); } catch (e) { likedKeys = new Set(); }
+}
+function saveImports() { try { localStorage.setItem(LS_IMPORTS_KEY, JSON.stringify(importedPools)); } catch (e) {} }
+function saveLikes() { try { localStorage.setItem(LS_LIKES_KEY, JSON.stringify(Array.from(likedKeys))); } catch (e) {} }
+function poolIsImported(p) { return !!p.imported || importedPools.some(x => coinKey(x) === coinKey(p)); }
+function isLiked(p) { return likedKeys.has(coinKey(p)); }
+function findPoolByAddress(addr) {
+return scoutData.find(p => p.address === addr) || (trendsExtraPools.get(addr) || null) || importedPools.find(p => p.address === addr) || null;
+}
+function toggleLike(addr, ev) {
+if (ev) ev.stopPropagation();
+const pool = findPoolByAddress(addr);
+if (!pool) return;
+const key = coinKey(pool);
+if (likedKeys.has(key)) likedKeys.delete(key); else likedKeys.add(key);
+saveLikes();
+renderScoutTable();
+renderTrendsPoolPicker();
+if (typeof renderSharePicker === 'function') renderSharePicker();
+}
+function removeImport(addr) {
+const pool = findPoolByAddress(addr);
+importedPools = importedPools.filter(p => p.address !== addr);
+saveImports();
+scoutData = scoutData.filter(p => p.address !== addr);
+if (pool) trendsSelectedPools.delete(addr);
+renderScoutTable();
+renderTrendsPoolPicker();
+if (typeof renderSharePicker === 'function') renderSharePicker();
+}
+function onScoutSearch(value) { scoutSearchQuery = (value || '').trim().toLowerCase(); renderScoutTable(); }
+function setSourceFilter(mode, btn) {
+scoutSourceFilter = mode;
+document.querySelectorAll('#scout-source-filter button').forEach(b => b.classList.toggle('active', b === btn));
+renderScoutTable();
+}
+function onScoutSortSelect(field) {
+if (!field) { scoutSort.field = null; }
+else { scoutSort.field = field; scoutSort.dir = -1; }
+updateSortIndicators();
+renderScoutTable();
+}
+function toggleImportPanel() {
+const panel = document.getElementById('import-panel');
+panel.style.display = panel.style.display === 'none' ? '' : 'none';
+if (panel.style.display === '') document.getElementById('import-address').focus();
+}
+async function importCoin() {
+const input = document.getElementById('import-address');
+const status = document.getElementById('import-status');
+const addr = (input.value || '').trim();
+if (!addr) { status.textContent = 'Paste a token address first.'; return; }
+status.textContent = 'Importing...';
+try {
+const res = await fetch('/api/token/' + encodeURIComponent(addr));
+const data = await res.json();
+if (!res.ok || data.error || !data.pool) throw new Error((data && data.error) || 'Import failed');
+const pool = data.pool;
+pool.imported = true;
+importedPools = importedPools.filter(p => coinKey(p) !== coinKey(pool));
+importedPools.push(pool);
+saveImports();
+if (!scoutData.some(p => coinKey(p) === coinKey(pool))) scoutData.push(pool);
+status.textContent = 'Imported ' + pool.name + ' — it will stay here on your next visit.';
+input.value = '';
+renderScoutTable();
+renderTrendsPoolPicker();
+if (typeof renderSharePicker === 'function') renderSharePicker();
+} catch (err) {
+status.textContent = 'Could not import that address: ' + err.message;
+}
+}
+function mergeImportedIntoScout() {
+loadPersisted();
+importedPools.forEach(p => {
+p.imported = true;
+if (!scoutData.some(x => coinKey(x) === coinKey(p))) scoutData.push(p);
+});
+}
+function pickerPools() {
+const list = (scoutData || []).slice();
+trendsExtraPools.forEach(p => { if (!list.some(x => x.address === p.address)) list.push(p); });
+return list;
+}
+function applyPickerView(list, filter, sortMode) {
+let out = list.slice();
+if (filter === 'imported') out = out.filter(p => poolIsImported(p));
+if (filter === 'liked') out = out.filter(p => isLiked(p));
+if (sortMode === 'price') out.sort((a, b) => (Number(b.price_usd) || 0) - (Number(a.price_usd) || 0));
+if (sortMode === 'score') out.sort((a, b) => rescore(b).score - rescore(a).score);
+return out;
+}
+
 function renderScoutTable() {
 const body = document.getElementById('scout-body');
 body.innerHTML = '';
@@ -1159,6 +1379,11 @@ body.innerHTML = '<tr class="empty-row"><td colspan="8" class="empty-state"><spa
 return;
 }
 let rows = scoutData.filter(p => verdictMatchesFilter(rescore(p).verdict));
+if (scoutSourceFilter === 'imported') rows = rows.filter(p => poolIsImported(p));
+if (scoutSourceFilter === 'liked') rows = rows.filter(p => isLiked(p));
+if (scoutSearchQuery) {
+rows = rows.filter(p => (p.name || '').toLowerCase().includes(scoutSearchQuery) || (p.token_symbol || '').toLowerCase().includes(scoutSearchQuery) || (p.token_name || '').toLowerCase().includes(scoutSearchQuery));
+}
 if (scoutSort.field) {
 rows = rows.slice().sort((a, b) => (getSortValue(a, scoutSort.field) - getSortValue(b, scoutSort.field)) * scoutSort.dir);
 }
@@ -1168,10 +1393,11 @@ return;
 }
 rows.forEach(pool => {
 const tr = document.createElement('tr');
+if (poolIsImported(pool)) tr.classList.add('imported-row');
 const rs = rescore(pool);
 const txns = pool.txns_24h || {};
 tr.innerHTML = `
-<td data-label="Pool"><strong class="pool-name-link" onclick="openTokenDetailFromScout('${pool.address}')">${pool.name}</strong><div class="addr-row"><span class="addr-text">${pool.address}</span><button class="copy-btn" type="button" data-copy="${pool.address}" onclick="copyAddress(this); event.stopPropagation();" title="Copy address">⧉</button></div><div class="pool-actions"><button class="action-pill" type="button" onclick="openTokenDetailFromScout('${pool.address}')">Diligence</button><button class="action-pill trends-pill" type="button" onclick="addToTrends('${pool.address}'); event.stopPropagation();">+ Trends</button></div></td>
+<td data-label="Pool"><strong class="pool-name-link" onclick="openTokenDetailFromScout('${pool.address}')">${pool.name}</strong>${poolIsImported(pool) ? '<span class="imported-badge">Imported</span>' : ''}<div class="addr-row"><span class="addr-text">${pool.address}</span><button class="copy-btn" type="button" data-copy="${pool.address}" onclick="copyAddress(this); event.stopPropagation();" title="Copy address">⧉</button></div><div class="pool-actions"><button class="action-pill" type="button" onclick="openTokenDetailFromScout('${pool.address}')">Diligence</button><button class="action-pill trends-pill" type="button" onclick="addToTrends('${pool.address}'); event.stopPropagation();">+ Trends</button><button class="like-btn${isLiked(pool) ? ' liked' : ''}" type="button" onclick="toggleLike('${pool.address}', event)" title="Like this coin" aria-label="Like this coin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></button>${poolIsImported(pool) ? '<button class="action-pill" type="button" data-remove="' + pool.address + '">Remove</button>' : ''}</div></td>
 <td data-label="Score"><span class="score">${fmtScore(rs.score)}</span>${breakdownChips(pool)}</td>
 <td data-label="Verdict"><span class="verdict ${verdictClass(rs.verdict)}">${rs.verdict}</span>
 <ul class="reasons">${rs.reasons.map(r => '<li>' + r + '</li>').join('')}</ul>
@@ -1182,6 +1408,8 @@ tr.innerHTML = `
 <td data-label="24h Txns">${(txns.buys ?? 'n/a')} buys / ${(txns.sells ?? 'n/a')} sells</td>
 <td data-label="Source" class="muted">${pool.source}</td>
 `;
+const removeBtn = tr.querySelector('[data-remove]');
+if (removeBtn) removeBtn.addEventListener('click', (e) => { e.stopPropagation(); removeImport(pool.address); });
 tr.addEventListener('click', () => openTokenDetailFromScout(pool.address));
 body.appendChild(tr);
 });
@@ -1199,6 +1427,7 @@ const __now = new Date();
 const __ts = String(__now.getHours()).padStart(2, '0') + ':' + String(__now.getMinutes()).padStart(2, '0') + ':' + String(__now.getSeconds()).padStart(2, '0');
 status.textContent = (data.mode === 'live' ? 'Live from CoinGecko' : 'SAMPLE data') + ' · ' + data.pools.length + ' pools · updated ' + __ts;
 scoutData = data.pools;
+mergeImportedIntoScout();
 updateHeroStats(data);
 renderScoutTable();
 renderTrendsPoolPicker();
@@ -1356,6 +1585,199 @@ requestAnimationFrame(tick);
 // Trends tab — pool picker, range/metric controls, SVG chart, comparison
 // table, and rule-based "What this suggests" observations.
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Share tab — Market Share & Compare. Selection is shared with Trends
+// (trendsSelectedPools). Pie compares shares (dashed overlay = market
+// average, i.e. equal shares); bars show multiples of the smallest selected
+// coin (= 100%). Metric switch: market share (liquidity) or value (price).
+// ---------------------------------------------------------------------------
+let shareMetric = 'share';
+let showShareAverage = true;
+let shareSourceFilter = 'all';
+let shareSortMode = 'default';
+
+function initShare() { loadPersisted(); renderSharePicker(); renderShare(); }
+function setShareMetric(mode) {
+shareMetric = mode;
+document.getElementById('share-mode-share').classList.toggle('active', mode === 'share');
+document.getElementById('share-mode-price').classList.toggle('active', mode === 'price');
+renderShare();
+}
+function toggleShareAverage() {
+showShareAverage = !showShareAverage;
+document.getElementById('share-avg-btn').textContent = 'Market average: ' + (showShareAverage ? 'On' : 'Off');
+renderShare();
+}
+function setShareSourceFilter(mode, btn) {
+shareSourceFilter = mode;
+document.querySelectorAll('#share-source-filter button').forEach(b => b.classList.toggle('active', b === btn));
+renderSharePicker();
+}
+function onShareSortSelect(mode) { shareSortMode = mode; renderSharePicker(); }
+function renderSharePicker() {
+const container = document.getElementById('share-pool-list');
+if (!container) return;
+const all = pickerPools();
+if (all.length === 0) { container.innerHTML = '<span class="muted">Load the Scout tab first to populate coins.</span>'; return; }
+const view = applyPickerView(all, shareSourceFilter, shareSortMode);
+if (view.length === 0) { container.innerHTML = '<span class="muted">No coins match this filter.</span>'; return; }
+container.innerHTML = view.map(pool => {
+const checked = trendsSelectedPools.has(pool.address) ? 'checked' : '';
+const tag = poolIsImported(pool) ? ' <span class="imported-badge">Imported</span>' : '';
+return '<label class="trends-pool-label"><input type="checkbox" value="' + pool.address + '" ' + checked + ' onchange="onTrendsPoolToggle(this)">' + pool.name + tag + '</label>';
+}).join('');
+}
+function shareValueOf(pool) { return shareMetric === 'share' ? (Number(pool.liquidity_usd) || 0) : (Number(pool.price_usd) || 0); }
+function selectedSharePools() { return Array.from(trendsSelectedPools).map(a => findPoolByAddress(a)).filter(Boolean); }
+function fmtPrice(value) {
+if (value === null || value === undefined) return 'n/a';
+const v = Number(value);
+if (!isFinite(v)) return 'n/a';
+if (v === 0) return '$0';
+if (Math.abs(v) >= 0.01) return fmtUsd(v);
+return '$' + v.toPrecision(3);
+}
+function pieWedgePath(cx, cy, r, startAngle, endAngle) {
+if (endAngle - startAngle >= 359.99) return null;
+const rad = a => (a - 90) * Math.PI / 180;
+const x1 = cx + r * Math.cos(rad(startAngle)), y1 = cy + r * Math.sin(rad(startAngle));
+const x2 = cx + r * Math.cos(rad(endAngle)), y2 = cy + r * Math.sin(rad(endAngle));
+const large = (endAngle - startAngle) > 180 ? 1 : 0;
+return 'M ' + cx + ' ' + cy + ' L ' + x1.toFixed(2) + ' ' + y1.toFixed(2) + ' A ' + r + ' ' + r + ' 0 ' + large + ' 1 ' + x2.toFixed(2) + ' ' + y2.toFixed(2) + ' Z';
+}
+function renderShare() {
+const pieSvg = document.getElementById('share-pie');
+if (!pieSvg) return;
+const legend = document.getElementById('share-pie-legend');
+const bars = document.getElementById('share-bars');
+const status = document.getElementById('share-status');
+const pools = selectedSharePools();
+if (pools.length === 0) {
+pieSvg.innerHTML = '';
+legend.innerHTML = '<span class="muted">Select at least one coin above.</span>';
+bars.innerHTML = '<span class="muted">Select at least one coin above.</span>';
+status.textContent = 'Pick coins below — the same selection as Trends.';
+return;
+}
+const entries = pools.map(pool => ({ pool: pool, value: shareValueOf(pool) }));
+const total = entries.reduce((a, x) => a + x.value, 0);
+let slices;
+if (entries.length === 1) {
+const marketTotal = pickerPools().reduce((a, p) => a + shareValueOf(p), 0);
+const rest = Math.max(marketTotal - entries[0].value, 0);
+slices = [
+{ label: entries[0].pool.name, value: entries[0].value, color: TRENDS_COLORS[0] },
+{ label: 'Rest of market', value: rest, color: 'rgba(120, 120, 140, 0.35)' }
+];
+} else {
+slices = entries.map((x, i) => ({ label: x.pool.name, value: x.value, color: TRENDS_COLORS[i % TRENDS_COLORS.length] }));
+}
+const sliceTotal = slices.reduce((a, x) => a + x.value, 0) || 1;
+const cx = 140, cy = 140;
+let svg = '';
+if (showShareAverage) {
+const n = slices.length;
+for (let i = 0; i < n; i++) {
+const d = pieWedgePath(cx, cy, 116, i * 360 / n, (i + 1) * 360 / n);
+svg += d ? '<path d="' + d + '" fill="rgba(90, 90, 110, 0.16)" stroke="rgba(60, 60, 80, 0.75)" stroke-width="1.2" stroke-dasharray="5 4"></path>'
+: '<circle cx="' + cx + '" cy="' + cy + '" r="116" fill="rgba(90, 90, 110, 0.16)" stroke="rgba(60, 60, 80, 0.75)" stroke-width="1.2" stroke-dasharray="5 4"></circle>';
+}
+}
+let angle = 0;
+slices.forEach(sl => {
+const sweep = sl.value / sliceTotal * 360;
+const d = pieWedgePath(cx, cy, 102, angle, angle + sweep);
+svg += d ? '<path d="' + d + '" fill="' + sl.color + '" fill-opacity="0.88" stroke="#ffffff" stroke-width="1.5"></path>'
+: '<circle cx="' + cx + '" cy="' + cy + '" r="102" fill="' + sl.color + '" fill-opacity="0.88"></circle>';
+angle += sweep;
+});
+pieSvg.innerHTML = svg;
+legend.innerHTML = slices.map(sl => {
+const pct = (sl.value / sliceTotal * 100).toFixed(2);
+const valLabel = shareMetric === 'share' ? fmtUsd(sl.value) + ' liquidity' : 'price ' + fmtPrice(sl.value);
+return '<div style="margin:4px 0;font-size:12.5px;"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:' + sl.color + ';margin-right:7px;"></span>' + escHtml(sl.label) + ' — <strong>' + pct + '%</strong> <span class="muted">(' + valLabel + ')</span></div>';
+}).join('');
+const positives = entries.map(x => x.value).filter(v => v > 0);
+const base = positives.length ? Math.min.apply(null, positives) : 0;
+const max = positives.length ? Math.max.apply(null, positives) : 0;
+const avg = entries.length ? total / entries.length : 0;
+const avgPct = max > 0 ? (avg / max * 100) : 0;
+bars.innerHTML = entries.map((x, i) => {
+const color = TRENDS_COLORS[i % TRENDS_COLORS.length];
+const widthPct = max > 0 ? (x.value / max * 100) : 0;
+const mult = base > 0 ? (x.value / base) : 0;
+const sharePct = total > 0 ? (x.value / total * 100) : 0;
+const tip = shareMetric === 'share'
+? x.pool.name + ' — liquidity ' + fmtUsd(x.pool.liquidity_usd) + ' · ' + sharePct.toFixed(2) + '% of selected · ' + mult.toFixed(2) + 'x the smallest'
+: x.pool.name + ' — price ' + fmtPrice(x.pool.price_usd) + ' · ' + mult.toFixed(2) + 'x the smallest';
+const avgLine = showShareAverage ? '<span class="share-avg-line" style="left:' + avgPct + '%;"><span class="share-avg-tag">avg</span></span>' : '';
+return '<div class="share-bar-row"><span>' + escHtml(x.pool.name) + '</span><div class="share-bar-track"><div class="share-bar-fill" data-tip="' + escHtml(tip) + '" style="width:' + widthPct + '%;background:' + color + ';"></div>' + avgLine + '</div><span>' + mult.toFixed(2) + 'x · ' + (base > 0 ? (x.value / base * 100).toFixed(0) : '0') + '%</span></div>';
+}).join('');
+const tooltip = document.getElementById('share-tooltip');
+bars.querySelectorAll('.share-bar-fill').forEach(fill => {
+fill.addEventListener('mousemove', e => {
+tooltip.style.display = '';
+tooltip.textContent = fill.getAttribute('data-tip');
+const host = tooltip.parentElement.getBoundingClientRect();
+tooltip.style.left = (e.clientX - host.left + 12) + 'px';
+tooltip.style.top = (e.clientY - host.top + 12) + 'px';
+});
+fill.addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
+});
+status.textContent = entries.length + ' coin(s) selected · metric: ' + (shareMetric === 'share' ? 'market share (liquidity)' : 'value (price)') + (showShareAverage ? ' · market average shown as dashed' : '');
+}
+async function runShareAI() {
+const btn = document.getElementById('share-ai-btn');
+const card = document.getElementById('share-ai-card');
+const out = document.getElementById('share-ai-output');
+const src = document.getElementById('share-ai-source');
+card.style.display = '';
+const pools = selectedSharePools();
+if (pools.length === 0) {
+src.textContent = '';
+out.innerHTML = '<p class="muted" style="margin:8px 0 0;">Select at least one coin first, then run the investigation.</p>';
+return;
+}
+const entries = pools.map(pool => ({ pool: pool, value: shareValueOf(pool) }));
+const positives = entries.map(x => x.value).filter(v => v > 0);
+const base = positives.length ? Math.min.apply(null, positives) : 0;
+const liqTotal = pools.reduce((a, p) => a + (Number(p.liquidity_usd) || 0), 0);
+const coins = entries.map(x => ({
+name: x.pool.name,
+liquidity_usd: x.pool.liquidity_usd ?? null,
+price_usd: x.pool.price_usd ?? null,
+share_pct: liqTotal > 0 ? +(((Number(x.pool.liquidity_usd) || 0) / liqTotal) * 100).toFixed(2) : null,
+multiple: base > 0 ? +(x.value / base).toFixed(4) : null
+}));
+btn.disabled = true;
+const original = btn.textContent;
+btn.textContent = 'Investigating...';
+out.innerHTML = '<p class="muted" style="margin:8px 0 0;">The agent is comparing the selected coins...</p>';
+try {
+const res = await fetch('/api/share/explain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ metric: shareMetric, coins: coins }) });
+const data = await res.json();
+if (data.error) throw new Error(data.error);
+src.textContent = data.source === 'gemini' ? '- written by Gemini from the share data' : '- rule-based summary (Gemini unavailable)';
+out.innerHTML = data.text.split(String.fromCharCode(10)).filter(function(l) { return l.trim(); }).map(function(par) {
+const esc = escHtml(par);
+const bolded = esc.replace(/^(Comparison:|Watch-outs:)/, '<strong>$1</strong>');
+return '<p style="margin:8px 0 0;">' + bolded + '</p>';
+}).join('');
+} catch (err) {
+src.textContent = '';
+out.innerHTML = '<p class="muted" style="margin:8px 0 0;">The investigation failed: ' + escHtml(err.message) + '</p>';
+} finally {
+btn.disabled = false;
+btn.textContent = original;
+}
+}
+
+function setTrendsSourceFilter(mode, btn) {
+trendsSourceFilter = mode;
+document.querySelectorAll('#trends-source-filter button').forEach(b => b.classList.toggle('active', b === btn));
+renderTrendsPoolPicker();
+}
+function onTrendsSortSelect(mode) { trendsSortMode = mode; renderTrendsPoolPicker(); }
 function renderTrendsPoolPicker() {
 const container = document.getElementById('trends-pool-list');
 const scoutPools = scoutData || [];
@@ -1366,15 +1788,17 @@ return;
 const validAddresses = new Set(scoutPools.map(p => p.address));
 trendsExtraPools.forEach((pool, addr) => validAddresses.add(addr));
 Array.from(trendsSelectedPools).forEach(addr => { if (!validAddresses.has(addr)) trendsSelectedPools.delete(addr); });
-const scoutHtml = scoutPools.map(pool => {
+const viewPools = applyPickerView(pickerPools(), trendsSourceFilter, trendsSortMode);
+if (viewPools.length === 0) {
+container.innerHTML = '<span class="muted">No pools match this filter.</span>';
+renderTrendsLiquidityStrip();
+return;
+}
+container.innerHTML = viewPools.map(pool => {
 const checked = trendsSelectedPools.has(pool.address) ? 'checked' : '';
-return '<label class="trends-pool-label"><input type="checkbox" value="' + pool.address + '" ' + checked + ' onchange="onTrendsPoolToggle(this)">' + pool.name + '</label>';
+const tag = poolIsImported(pool) ? ' <span class="imported-badge">Imported</span>' : (!scoutPools.some(p => p.address === pool.address) ? ' <span class="muted">(from token page)</span>' : '');
+return '<label class="trends-pool-label"><input type="checkbox" value="' + pool.address + '" ' + checked + ' onchange="onTrendsPoolToggle(this)">' + pool.name + tag + '</label>';
 }).join('');
-const extraHtml = Array.from(trendsExtraPools.values()).filter(pool => !scoutPools.some(p => p.address === pool.address)).map(pool => {
-const checked = trendsSelectedPools.has(pool.address) ? 'checked' : '';
-return '<label class="trends-pool-label"><input type="checkbox" value="' + pool.address + '" ' + checked + ' onchange="onTrendsPoolToggle(this)">' + pool.name + ' <span class="muted">(from token page)</span></label>';
-}).join('');
-container.innerHTML = scoutHtml + extraHtml;
 renderTrendsLiquidityStrip();
 }
 
@@ -1391,6 +1815,7 @@ trendsSelectedPools.add(address);
 trendsSelectedPools.delete(address);
 }
 renderTrendsLiquidityStrip();
+if (typeof renderSharePicker === 'function') { renderSharePicker(); renderShare(); }
 }
 
 function toggleAllTrendsPools() {
@@ -2332,6 +2757,117 @@ async def api_diligence(token_address: str) -> JSONResponse:
             },
             status_code=404,
         )
+
+
+@app.get("/api/token/{token_address}")
+async def api_token(token_address: str):
+    """Build a Scout-style, scored pool entry for any token address, so the
+    homepage can import coins that are not in the 40-pool Scout feed."""
+    try:
+        memo = await fetch_token_diligence_live(token_address)
+        mode = "live"
+        memo.pop("extras", None)
+    except CoinGeckoError:
+        sample_memo = get_sample_token(token_address)
+        if sample_memo is None:
+            return JSONResponse(
+                {"error": "Token not found on CoinGecko and not a built-in sample token."},
+                status_code=404,
+            )
+        memo = dict(sample_memo)
+        memo["pools"] = get_sample_pools_for_token(token_address)
+        mode = "sample"
+    pools = memo.get("pools") or []
+    if not pools:
+        return JSONResponse({"error": "No pools found for this token."}, status_code=404)
+
+    def val(field):
+        item = memo.get(field)
+        return item.get("value") if isinstance(item, dict) else item
+
+    top = max(pools, key=lambda p: p.get("liquidity_usd") or 0)
+    entry = {
+        "address": top.get("address"),
+        "name": top.get("name") or ((val("symbol") or "Token") + " / SOL"),
+        "token_address": token_address,
+        "token_name": val("name"),
+        "token_symbol": val("symbol"),
+        "liquidity_usd": top.get("liquidity_usd"),
+        "volume_24h_usd": top.get("volume_24h_usd"),
+        "age_hours": top.get("age_hours"),
+        "price_usd": top.get("price_usd") if top.get("price_usd") is not None else val("price_usd"),
+        "txns_24h": top.get("txns_24h") or {},
+        "source": top.get("source") or "CoinGecko (imported)",
+        "imported": True,
+    }
+    scored = score_pool(entry)
+    for key in ("score", "verdict", "reasons", "breakdown", "reason_categories"):
+        entry[key] = scored[key]
+    return {"mode": mode, "pool": entry}
+
+
+def _rules_share_explain(facts: dict) -> str:
+    coins = facts.get("coins", [])
+    metric_label = "liquidity share" if facts.get("metric") == "share" else "price"
+    if not coins:
+        return "Comparison: No coins were selected.\nWatch-outs: Select at least one coin to compare."
+    lead = max(coins, key=lambda c: c.get("multiple") or 0)
+    base = min(coins, key=lambda c: c.get("multiple") or 0)
+    lines = [
+        f"Comparison: By {metric_label}, {lead['name']} is the largest of the selected coins at "
+        f"{(lead.get('multiple') or 0):.2f}x the smallest ({base['name']}, counted as 100%). "
+        f"The selected coins average a {(facts.get('average_multiple') or 0):.2f}x multiple."
+    ]
+    thin = [c["name"] for c in coins if (c.get("liquidity_usd") or 0) < 50000]
+    if thin:
+        lines.append("Watch-outs: " + ", ".join(thin) + " currently show under $50,000 of liquidity, so their share and price can move sharply on small trades.")
+    else:
+        lines.append("Watch-outs: Shares are computed from current liquidity among the selected coins only; they are not whole-market figures, and past movement does not predict future movement.")
+    return "\n".join(lines)
+
+
+async def _gemini_share_explain(facts: dict) -> tuple:
+    prompt = (
+        "You are the explanation step of PoolScout's Market Share & Compare page. Using ONLY the JSON facts below, "
+        "write exactly two short paragraphs. Start the first with 'Comparison:' and compare the selected coins by the "
+        "given metric (each coin's multiple is relative to the smallest selected coin, counted as 100%; share_pct is "
+        "its share of the selected coins' total liquidity). Start the second with 'Watch-outs:' and note the main "
+        "cautions the facts support. Use only numbers present in the facts; never invent figures. No investment "
+        "advice, no buy/sell language, no price predictions.\n\nFACTS:\n"
+        + json.dumps(facts)
+    )
+    return await _gemini_generate(prompt)
+
+
+@app.post("/api/share/explain")
+async def api_share_explain(payload: dict):
+    coins_in = payload.get("coins") or []
+    metric = payload.get("metric") or "share"
+    if metric not in ("share", "price"):
+        return JSONResponse({"error": "metric must be share or price"}, status_code=400)
+    coins = []
+    for c in coins_in[:8]:
+        if not isinstance(c, dict) or not c.get("name"):
+            continue
+        coins.append({
+            "name": c.get("name"),
+            "liquidity_usd": c.get("liquidity_usd"),
+            "price_usd": c.get("price_usd"),
+            "share_pct": c.get("share_pct"),
+            "multiple": c.get("multiple"),
+        })
+    if not coins:
+        return JSONResponse({"error": "Select at least one coin"}, status_code=400)
+    multiples = [c["multiple"] for c in coins if c.get("multiple") is not None]
+    facts = {
+        "metric": metric,
+        "coins": coins,
+        "average_multiple": round(sum(multiples) / len(multiples), 4) if multiples else None,
+    }
+    text, model = await _gemini_share_explain(facts)
+    if text:
+        return {"source": "gemini", "model": model, "text": text, "facts": facts}
+    return {"source": "rules", "model": None, "text": _rules_share_explain(facts), "facts": facts}
 
 
 def _series_from_candles(address: str, metric: str, mode: str, candles: list[dict]) -> dict:
