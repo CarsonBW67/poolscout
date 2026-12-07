@@ -10,6 +10,9 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
 import asyncio
+import os
+
+import httpx
 
 from app.coingecko import (
     RANGE_PARAMS,
@@ -17,6 +20,7 @@ from app.coingecko import (
     fetch_pool_ohlcv_live,
     fetch_pools_live,
     fetch_token_diligence_live,
+    fetch_top_holders_live,
     get_sample_ohlcv,
     get_sample_pools,
     get_sample_pools_for_token,
@@ -749,6 +753,26 @@ thead th { background: rgba(255,255,255,0.35); }
 
 .agent-notes { margin-top: 12px; display: grid; gap: 5px; font-size: 12.5px; line-height: 1.5; background: rgba(255,255,255,0.4); border: 1px solid rgba(255,255,255,0.6); border-radius: 10px; padding: 10px 12px; }
 .agent-notes-title { font-weight: 800; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--gold-ink); }
+
+.detail-agent-panel { padding: 16px; margin-top: 14px; }
+.agent-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.agent-steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 8px; }
+.agent-step { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--panel-2); color: var(--muted); }
+.agent-step-ok { background: var(--worth-dim); color: var(--worth); }
+.agent-step-unavailable { background: var(--avoid-dim); color: var(--avoid); }
+.agent-step-sample { background: rgba(232,178,61,0.18); color: var(--gold-ink); }
+.agent-meta { font-size: 12px; margin-bottom: 10px; }
+.signals-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+@media (max-width: 760px) { .signals-grid { grid-template-columns: 1fr; } }
+.sig-col h5 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+.sig-col ul { margin: 0; padding-left: 16px; font-size: 12.5px; line-height: 1.5; }
+.sig-risk { color: var(--avoid); }
+.sig-pos { color: var(--worth); }
+.sig-unk { color: var(--gold-ink); }
+.agent-expl { margin-top: 12px; background: rgba(255,255,255,0.4); border: 1px solid rgba(255,255,255,0.6); border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.55; }
+.agent-expl-head { font-weight: 800; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--gold-ink); margin-bottom: 6px; }
+.agent-expl p { margin: 4px 0; }
+.agent-error { color: var(--avoid); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -914,6 +938,10 @@ thead th { background: rgba(255,255,255,0.35); }
 <div class="muted" id="detail-chart-status" style="margin-top:8px;"></div>
 </div>
 <div class="table-wrap detail-scout-risk-card reveal" id="detail-scout-risk-card" style="display:none;"></div>
+</div>
+<div class="table-wrap detail-agent-panel reveal" id="detail-agent-panel" style="display:none;">
+<div class="agent-panel-head"><strong>AI Research Agent</strong><button class="primary" type="button" id="agent-run-btn" onclick="runAgent()">Run AI investigation</button></div>
+<div id="agent-output"><p class="muted" style="margin:8px 0 0;">The agent fetches live CoinGecko data for this token, scores its main pool, checks holder data and 24h price history, then writes a sourced research summary. Explanation by Google Gemini when configured; otherwise a clearly labelled rule-based summary.</p></div>
 </div>
 <div class="table-wrap detail-pools-card reveal">
 <div class="detail-pools-header"><span class="label">Pools for this token</span></div>
@@ -1837,6 +1865,8 @@ async function loadTokenDetail(tokenAddress) {
     const pools = data.memo.pools || [];
     renderDetailPoolsTable(pools);
     renderDetailScoutRisk(data.token_address);
+    const __ap = document.getElementById('detail-agent-panel');
+    if (__ap) { __ap.style.display = ''; document.getElementById('agent-output').innerHTML = '<p class="muted" style="margin:8px 0 0;">Press the Run AI investigation button to have the agent research this token.</p>'; }
     if (pools.length > 0) {
       const best = pools.slice().sort((a, b) => (Number(b.liquidity_usd) || 0) - (Number(a.liquidity_usd) || 0))[0];
       detailPoolAddress = best.address;
@@ -1955,6 +1985,48 @@ function agentNotes(pool, rs) {
     '<div><strong>Observation:</strong> ' + obs + '</div>' +
     '<div><strong>Interpretation:</strong> ' + interp + '</div>' +
     '<div><strong>Limits:</strong> ' + limits + '</div></div>';
+}
+
+
+function escHtml(t) {
+  return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+async function runAgent() {
+  const btn = document.getElementById('agent-run-btn');
+  const out = document.getElementById('agent-output');
+  btn.disabled = true;
+  btn.textContent = 'Investigating...';
+  out.innerHTML = '<p class="muted">Agent is fetching data, scoring and analysing...</p>';
+  try {
+    const res = await fetch('/api/agent', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token_address: detailCurrentTokenAddress }) });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      out.innerHTML = '<p class="agent-error">' + escHtml(data.error || 'Agent request failed.') + '</p>';
+      return;
+    }
+    out.innerHTML = renderAgentReport(data);
+  } catch (e) {
+    out.innerHTML = '<p class="agent-error">Agent request failed: ' + escHtml(e) + '</p>';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Run AI investigation';
+  }
+}
+function renderAgentReport(d) {
+  const stepChips = (d.steps || []).map(st => {
+    const mark = st.status === 'ok' ? '✓' : (st.status === 'sample' ? '◐' : '✗');
+    return '<span class="agent-step agent-step-' + st.status + '">' + mark + ' ' + escHtml(st.tool) + '</span>';
+  }).join('');
+  const sigCol = (title, items, cls) => '<div class="sig-col"><h5 class="' + cls + '">' + title + '</h5>' + (items && items.length ? '<ul>' + items.map(i => '<li>' + escHtml(i) + '</li>').join('') + '</ul>' : '<p class="muted">None observed.</p>') + '</div>';
+  const conf = d.data_confidence || {};
+  const expl = String((d.explanation || {}).text || '').split('\\n').filter(l => l.trim()).map(l => {
+    const m = l.match(/^(Observation|Interpretation|Risks|Limits):\s*(.*)$/);
+    return m ? '<p><strong>' + m[1] + ':</strong> ' + escHtml(m[2]) + '</p>' : '<p>' + escHtml(l) + '</p>';
+  }).join('');
+  return '<div class="agent-steps">' + stepChips + '</div>' +
+    '<div class="agent-meta muted">Mode: ' + escHtml(d.mode) + ' · Data confidence: <strong>' + escHtml(conf.level || 'n/a') + '</strong> (' + (conf.present ?? 0) + '/' + (conf.total ?? 5) + ' core fields present)' + (d.price_change_24h_pct != null ? ' · Main pool 24h price change: ' + d.price_change_24h_pct + '%' : '') + '</div>' +
+    '<div class="signals-grid">' + sigCol('Risk signals', (d.signals || {}).risk, 'sig-risk') + sigCol('Positive signals', (d.signals || {}).positive, 'sig-pos') + sigCol('Unknowns', (d.signals || {}).unknowns, 'sig-unk') + '</div>' +
+    '<div class="agent-expl"><div class="agent-expl-head">Research summary · ' + ((d.explanation || {}).source === 'gemini' ? 'AI-generated by Google Gemini from the data above' : 'Rule-based summary (Gemini not configured)') + '</div>' + expl + '</div>';
 }
 
 function renderDetailScoutRisk(tokenAddress) {
@@ -2152,14 +2224,15 @@ async def api_scout() -> JSONResponse:
 async def api_diligence(token_address: str) -> JSONResponse:
     try:
         memo = await fetch_token_diligence_live(token_address)
-        return JSONResponse({"mode": "live", "token_address": token_address, "memo": memo})
+        extras = memo.pop("extras", None)
+        return JSONResponse({"mode": "live", "token_address": token_address, "memo": memo, "extras": extras})
     except CoinGeckoError:
         sample_memo = get_sample_token(token_address)
         if sample_memo is not None:
             memo_with_pools = dict(sample_memo)
             memo_with_pools["pools"] = get_sample_pools_for_token(token_address)
             return JSONResponse(
-                {"mode": "sample", "token_address": token_address, "memo": memo_with_pools}
+                {"mode": "sample", "token_address": token_address, "memo": memo_with_pools, "extras": None}
             )
         return JSONResponse(
             {
@@ -2256,3 +2329,242 @@ async def api_trends(addresses: str, metric: str, range: str) -> JSONResponse:
 @app.get("/", response_class=HTMLResponse)
 async def index() -> str:
     return INDEX_HTML
+
+
+# ---------------------------------------------------------------------------
+# Research agent: orchestrates CoinGecko tools, the risk engine, holder
+# checks and an LLM (Google Gemini) explanation layer. The LLM only ever
+# sees computed facts and is instructed never to invent numbers; when no
+# Gemini key is configured (or the call fails) a rule-based summary is
+# returned instead and labelled as such.
+# ---------------------------------------------------------------------------
+
+_AGENT_INTERPRETATIONS = {
+    "liquidity": "Thin liquidity means prices can move sharply on small trades, and exiting a position may be costly.",
+    "age": "Very new pools have little track record; early trading is often dominated by launch speculation.",
+    "volume": "Unusual volume relative to liquidity can reflect genuine interest or artificial activity - the ratio alone cannot distinguish the two.",
+    "activity": "One-sided buy/sell flow can reflect one-directional demand; it is not, on its own, evidence of manipulation.",
+    "data": "Missing market data limits what can be checked; unknown is not the same as safe.",
+}
+
+
+def _memo_value(memo: dict, key: str):
+    field = memo.get(key) or {}
+    return field.get("value") if isinstance(field, dict) else None
+
+
+def _build_signals(scored, memo, extras, holders_result):
+    risk: list[str] = []
+    positive: list[str] = []
+    unknowns: list[str] = []
+    if scored:
+        bd = scored.get("breakdown") or {}
+        cats = scored.get("reason_categories") or []
+        for reason, cat in zip(scored.get("reasons") or [], cats):
+            if cat != "all" and (bd.get(cat) or 0) < 0:
+                risk.append(reason)
+        liq = scored.get("liquidity_usd")
+        age = scored.get("age_hours")
+        vol = scored.get("volume_24h_usd")
+        txns = scored.get("txns_24h") or {}
+        buys, sells = txns.get("buys"), txns.get("sells")
+        if liq is not None and liq >= 50000:
+            positive.append(f"Liquidity ${liq:,.0f} - above the $50,000 low-liquidity threshold")
+        if age is not None and age >= 24:
+            positive.append(f"Pool has been trading for {age / 24:.1f} days")
+        if buys and sells:
+            positive.append(f"Two-sided trading in 24h ({buys} buys / {sells} sells)")
+        if vol is not None and liq:
+            ratio = vol / liq
+            if 0.05 <= ratio <= 20:
+                positive.append(f"Volume/liquidity ratio {ratio:.2f}x - inside the normal band")
+        if liq is None:
+            unknowns.append("Liquidity (reserve) - not reported by CoinGecko")
+        if age is None:
+            unknowns.append("Pool age - unknown")
+        if buys is None or sells is None:
+            unknowns.append("24h buy/sell counts - unavailable")
+        if scored.get("price_usd") is None:
+            unknowns.append("Price - not reported")
+    gt = _memo_value(memo, "gt_score")
+    if isinstance(gt, (int, float)) and gt >= 70:
+        positive.append(f"GeckoTerminal score {gt}")
+    if holders_result and holders_result.get("top10_share_pct") is not None:
+        share = holders_result["top10_share_pct"]
+        if share >= 50:
+            risk.append(f"Top 10 holders control {share}% of supply - concentrated")
+        else:
+            positive.append(f"Top 10 holders hold {share}% of supply")
+    else:
+        unknowns.append("Holder concentration - not available from CoinGecko for this token")
+    if extras.get("holders_count"):
+        positive.append(f"Holder count reported by CoinGecko: {extras['holders_count']}")
+    if not extras.get("mint_authority") and not extras.get("freeze_authority"):
+        unknowns.append("Mint / freeze authority - not reported in token info")
+    present = 0
+    missing: list[str] = []
+    if scored:
+        checks = [
+            ("liquidity", scored.get("liquidity_usd")),
+            ("pool age", scored.get("age_hours")),
+            ("24h volume", scored.get("volume_24h_usd")),
+            ("price", scored.get("price_usd")),
+            ("buy/sell counts", (scored.get("txns_24h") or {}).get("buys")),
+        ]
+        for name, value in checks:
+            if value is not None:
+                present += 1
+            else:
+                missing.append(name)
+    level = "High" if present == 5 else ("Medium" if present >= 3 else "Low")
+    return (
+        {"risk": risk, "positive": positive, "unknowns": unknowns},
+        {"level": level, "present": present, "total": 5, "missing": missing},
+    )
+
+
+def _rules_explain(facts: dict) -> str:
+    name = facts.get("name") or "This token"
+    symbol = facts.get("symbol") or ""
+    obs = (
+        f"{name} ({symbol}) scores {facts.get('score')} ({facts.get('verdict')}) on its main pool "
+        f"{facts.get('pool_name')}; price {facts.get('price_usd')}, liquidity {facts.get('liquidity_usd')}, "
+        f"24h volume {facts.get('volume_24h_usd')}, 24h price change {facts.get('price_change_24h_pct')}."
+    )
+    bd = facts.get("breakdown") or {}
+    top_key = min(bd, key=lambda k: bd.get(k) or 0) if bd else None
+    if top_key and (bd.get(top_key) or 0) < 0:
+        interp = _AGENT_INTERPRETATIONS.get(top_key, "The strongest signal comes from the " + top_key + " factor.")
+    else:
+        interp = "No strong risk signals appear in the available market data for this pool."
+    risks = "; ".join(facts.get("risk_signals") or []) or "No risk signals triggered under the current rules."
+    limits = (
+        "Single-point-in-time snapshot of public market data. Unknowns that could not be verified: "
+        + ("; ".join(facts.get("unknowns") or []) or "none")
+        + ". PoolScout does not audit contract code. This is research information, not investment advice."
+    )
+    return f"Observation: {obs}\nInterpretation: {interp}\nRisks: {risks}\nLimits: {limits}"
+
+
+async def _gemini_explain(facts: dict) -> str | None:
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if not api_key:
+        return None
+    import json as _json
+
+    prompt = (
+        "You are PoolScout's research agent. Using ONLY the facts in the JSON below, write a short "
+        "research summary with exactly four short paragraphs headed 'Observation:', 'Interpretation:', "
+        "'Risks:' and 'Limits:'. Never invent numbers or facts that are not in the JSON. If something "
+        "is listed under unknowns, state that it could not be verified. Do not give investment advice.\n\nFacts: "
+        + _json.dumps(facts, default=str)
+    )
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+                params={"key": api_key},
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.3, "maxOutputTokens": 700},
+                },
+            )
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        parts = data["candidates"][0]["content"]["parts"]
+        text = "".join(part.get("text", "") for part in parts).strip()
+        return text or None
+    except Exception:
+        return None
+
+
+@app.post("/api/agent")
+async def api_agent(payload: dict) -> JSONResponse:
+    address = str((payload or {}).get("token_address") or "").strip()
+    if not address:
+        return JSONResponse({"error": "token_address is required"}, status_code=400)
+    steps: list[dict] = []
+    mode = "live"
+    try:
+        memo_full = await fetch_token_diligence_live(address)
+        steps.append({"tool": "get_token_info + get_token_data + get_token_pools", "status": "ok", "detail": "CoinGecko onchain API"})
+    except CoinGeckoError:
+        sample_memo = get_sample_token(address)
+        if sample_memo is None:
+            return JSONResponse(
+                {"error": "Token not found on CoinGecko and this address is not one of the built-in SAMPLE tokens."},
+                status_code=404,
+            )
+        mode = "sample"
+        memo_full = dict(sample_memo)
+        memo_full["pools"] = get_sample_pools_for_token(address)
+        steps.append({"tool": "get_token_info + get_token_data + get_token_pools", "status": "sample", "detail": "Live lookup unavailable - built-in SAMPLE data"})
+    extras = memo_full.pop("extras", None) or {}
+    pools = memo_full.get("pools") or []
+    top_pool = max(pools, key=lambda p: p.get("liquidity_usd") or 0, default=None)
+    scored = None
+    if top_pool:
+        scored = score_pool(top_pool)
+        steps.append({"tool": "score_pool (risk engine)", "status": "ok", "detail": f"Main pool {top_pool.get('name')}"})
+    holders_result = None
+    if mode == "live":
+        try:
+            holders_result = await fetch_top_holders_live(address)
+            steps.append({"tool": "get_top_holders", "status": "ok", "detail": "CoinGecko onchain API"})
+        except CoinGeckoError:
+            steps.append({"tool": "get_top_holders", "status": "unavailable", "detail": "Not available for this token or plan"})
+    else:
+        steps.append({"tool": "get_top_holders", "status": "unavailable", "detail": "Not queried in SAMPLE mode"})
+    change_pct = None
+    if top_pool:
+        try:
+            if mode == "live":
+                candles = await fetch_pool_ohlcv_live(top_pool["address"], "hour", 1, 24)
+            else:
+                candles = get_sample_ohlcv(top_pool["address"], "24H")
+            if len(candles) >= 2 and candles[0].get("c"):
+                change_pct = round((candles[-1]["c"] / candles[0]["c"] - 1) * 100, 2)
+            steps.append({"tool": "get_pool_ohlcv (24H)", "status": "ok" if change_pct is not None else "unavailable", "detail": "Main pool price history"})
+        except CoinGeckoError:
+            steps.append({"tool": "get_pool_ohlcv (24H)", "status": "unavailable", "detail": "No OHLCV history"})
+    signals, confidence = _build_signals(scored, memo_full, extras, holders_result)
+    facts = {
+        "name": _memo_value(memo_full, "name"),
+        "symbol": _memo_value(memo_full, "symbol"),
+        "pool_name": top_pool.get("name") if top_pool else None,
+        "score": scored.get("score") if scored else None,
+        "verdict": scored.get("verdict") if scored else None,
+        "breakdown": scored.get("breakdown") if scored else None,
+        "price_usd": _memo_value(memo_full, "price_usd"),
+        "liquidity_usd": _memo_value(memo_full, "liquidity_usd"),
+        "volume_24h_usd": _memo_value(memo_full, "volume_24h_usd"),
+        "gt_score": _memo_value(memo_full, "gt_score"),
+        "price_change_24h_pct": change_pct,
+        "top10_share_pct": holders_result.get("top10_share_pct") if holders_result else None,
+        "risk_signals": signals["risk"],
+        "positive_signals": signals["positive"],
+        "unknowns": signals["unknowns"],
+        "data_confidence": confidence["level"],
+    }
+    text = await _gemini_explain(facts)
+    if text:
+        source = "gemini"
+        steps.append({"tool": "generate_explanation (Gemini)", "status": "ok", "detail": "Google Gemini"})
+    else:
+        text = _rules_explain(facts)
+        source = "rules"
+        steps.append({"tool": "generate_explanation (rule-based)", "status": "ok", "detail": "Gemini not configured or unavailable"})
+    return JSONResponse(
+        {
+            "mode": mode,
+            "token_address": address,
+            "steps": steps,
+            "score": facts["score"],
+            "verdict": facts["verdict"],
+            "signals": signals,
+            "data_confidence": confidence,
+            "price_change_24h_pct": change_pct,
+            "explanation": {"source": source, "text": text},
+        }
+    )
