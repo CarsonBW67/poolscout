@@ -15,6 +15,8 @@ import os
 
 import httpx
 
+from app.solana import SolanaRPCError, fetch_mint_info_rpc
+
 from app.coingecko import (
     RANGE_PARAMS,
     CoinGeckoError,
@@ -2867,6 +2869,15 @@ async def api_token(token_address: str):
     return {"mode": mode, "pool": entry}
 
 
+@app.get("/api/solana/{token_address}")
+async def api_solana(token_address: str):
+    try:
+        info = await fetch_mint_info_rpc(token_address)
+        return JSONResponse({"mode": "live", "token_address": token_address, "mint": info})
+    except SolanaRPCError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=404)
+
+
 def _rules_share_explain(facts: dict) -> str:
     coins = facts.get("coins", [])
     metric_label = "liquidity share" if facts.get("metric") == "share" else "price"
@@ -3143,7 +3154,7 @@ def _memo_value(memo: dict, key: str):
     return field.get("value") if isinstance(field, dict) else None
 
 
-def _build_signals(scored, memo, extras, holders_result):
+def _build_signals(scored, memo, extras, holders_result, rpc_info=None):
     risk: list[str] = []
     positive: list[str] = []
     unknowns: list[str] = []
@@ -3198,15 +3209,24 @@ def _build_signals(scored, memo, extras, holders_result):
         positive.append(f"Holder count reported by CoinGecko: {extras['holders_count']}")
     mint_auth = extras.get("mint_authority")
     freeze_auth = extras.get("freeze_authority")
-    if mint_auth == "no":
+    if rpc_info is not None:
+        if rpc_info.get("mint_authority") is None:
+            positive.append("Mint authority: none (verified directly on Solana RPC - supply cannot be inflated by minting)")
+        else:
+            risk.append("Mint authority is still held (verified directly on Solana RPC) - new supply can be minted")
+        if rpc_info.get("freeze_authority") is None:
+            positive.append("Freeze authority: none (verified directly on Solana RPC)")
+        else:
+            risk.append("Freeze authority is still held (verified directly on Solana RPC) - holder balances can be frozen")
+    elif mint_auth == "no":
         positive.append("Mint authority: none (CoinGecko reports 'no' - supply cannot be inflated by minting)")
     elif mint_auth:
         risk.append("Mint authority is still held - new supply can be minted")
-    if freeze_auth == "no":
+    if rpc_info is None and freeze_auth == "no":
         positive.append("Freeze authority: none (CoinGecko reports 'no')")
-    elif freeze_auth:
+    elif rpc_info is None and freeze_auth:
         risk.append("Freeze authority is still held - holder balances can be frozen")
-    if not mint_auth and not freeze_auth:
+    if rpc_info is None and not mint_auth and not freeze_auth:
         unknowns.append("Mint / freeze authority - not reported in token info")
     present = 0
     missing: list[str] = []
@@ -3358,6 +3378,15 @@ async def _run_agent(payload: dict) -> JSONResponse:
             steps.append({"tool": "get_top_holders", "status": "unavailable", "detail": "Not available for this token or plan"})
     else:
         steps.append({"tool": "get_top_holders", "status": "unavailable", "detail": "Not queried in SAMPLE mode"})
+    rpc_info = None
+    if mode == "live":
+        try:
+            rpc_info = await fetch_mint_info_rpc(address)
+            steps.append({"tool": "solana_rpc getAccountInfo (mint)", "status": "ok", "detail": "Direct Solana RPC read - not via CoinGecko"})
+        except Exception:
+            steps.append({"tool": "solana_rpc getAccountInfo (mint)", "status": "unavailable", "detail": "Direct RPC read unavailable for this token"})
+    else:
+        steps.append({"tool": "solana_rpc getAccountInfo (mint)", "status": "unavailable", "detail": "Not queried in SAMPLE mode"})
     change_pct = None
     if top_pool:
         try:
@@ -3370,7 +3399,7 @@ async def _run_agent(payload: dict) -> JSONResponse:
             steps.append({"tool": "get_pool_ohlcv (24H)", "status": "ok" if change_pct is not None else "unavailable", "detail": "Main pool price history"})
         except Exception:
             steps.append({"tool": "get_pool_ohlcv (24H)", "status": "unavailable", "detail": "No OHLCV history"})
-    signals, confidence = _build_signals(scored, memo_full, extras, holders_result)
+    signals, confidence = _build_signals(scored, memo_full, extras, holders_result, rpc_info)
     facts = {
         "name": _memo_value(memo_full, "name"),
         "symbol": _memo_value(memo_full, "symbol"),
@@ -3384,6 +3413,16 @@ async def _run_agent(payload: dict) -> JSONResponse:
         "gt_score": _memo_value(memo_full, "gt_score"),
         "price_change_24h_pct": change_pct,
         "top10_share_pct": holders_result.get("top10_share_pct") if holders_result else None,
+        "solana_rpc_mint": (
+            {
+                "mint_authority": rpc_info.get("mint_authority"),
+                "freeze_authority": rpc_info.get("freeze_authority"),
+                "supply": rpc_info.get("supply"),
+                "program": rpc_info.get("program"),
+            }
+            if rpc_info
+            else None
+        ),
         "risk_signals": signals["risk"],
         "positive_signals": signals["positive"],
         "unknowns": signals["unknowns"],
