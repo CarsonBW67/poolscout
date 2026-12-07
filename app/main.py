@@ -304,6 +304,8 @@ tr.imported-row { background: linear-gradient(90deg, rgba(139, 92, 246, 0.10), r
 .share-bar-track { position: relative; height: 22px; border-radius: 8px; background: rgba(20, 20, 40, 0.06); }
 .share-bar-fill { height: 100%; border-radius: 8px; -webkit-backdrop-filter: blur(6px) saturate(1.6); backdrop-filter: blur(6px) saturate(1.6); }
 .share-avg-line { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 2px dashed rgba(60, 60, 80, 0.75); }
+.sortable-th { cursor: pointer; user-select: none; white-space: nowrap; }
+.sortable-th:hover { text-decoration: underline; }
 .share-avg-tag { position: absolute; top: calc(100% + 3px); transform: translateX(-50%); font-size: 10.5px; font-weight: 700; color: #14141c; white-space: nowrap; }
 .share-avg-line { border-left: 3px dashed #14141c; }
 #share-bars { padding-bottom: 22px; }
@@ -981,22 +983,10 @@ thead th { background: rgba(255,255,255,0.35); }
 </div>
 </div>
 <div id="trends-chart-legend"></div>
-<div class="picker-controls" id="trends-sort-bar">
-<span class="label">Sort data</span>
-<select id="trends-data-sort-select" onchange="onTrendsDataSort()">
-<option value="change" selected>% Change</option>
-<option value="end">End value</option>
-<option value="start">Start value</option>
-<option value="high">High</option>
-<option value="low">Low</option>
-<option value="range">Range (volatility)</option>
-</select>
-<button class="ghost active" type="button" id="trends-sort-dir-btn" onclick="toggleTrendsSortDir()">High → Low</button>
-</div>
 <div class="table-wrap trends-table-card reveal">
 <table>
 <thead>
-<tr><th>Pool</th><th>Start</th><th>End</th><th>% Change</th><th>High</th><th>Low</th><th>Source</th></tr>
+<tr><th>Pool</th><th class="sortable-th" id="th-sort-start" onclick="onTrendsHeaderSort('start')">Start</th><th class="sortable-th" id="th-sort-end" onclick="onTrendsHeaderSort('end')">End</th><th class="sortable-th" id="th-sort-change" onclick="onTrendsHeaderSort('change')">% Change ∨</th><th class="sortable-th" id="th-sort-high" onclick="onTrendsHeaderSort('high')">High</th><th class="sortable-th" id="th-sort-low" onclick="onTrendsHeaderSort('low')">Low</th><th>Source</th></tr>
 </thead>
 <tbody id="trends-table-body"></tbody>
 </table>
@@ -2292,20 +2282,23 @@ return (va - vb) * trendsSortDir;
 });
 return arr;
 }
-function onTrendsDataSort() {
-const sel = document.getElementById('trends-data-sort-select');
-if (sel) trendsSortKey = sel.value;
+const TRENDS_TH_LABELS = { start: 'Start', end: 'End', change: '% Change', high: 'High', low: 'Low' };
+function updateTrendsHeaderIndicators() {
+Object.keys(TRENDS_TH_LABELS).forEach(k => {
+const th = document.getElementById('th-sort-' + k);
+if (!th) return;
+th.textContent = TRENDS_TH_LABELS[k] + (trendsSortKey === k ? (trendsSortDir === -1 ? ' ∨' : ' ∧') : '');
+});
+}
+function onTrendsHeaderSort(key) {
+if (trendsSortKey === key) { trendsSortDir = trendsSortDir * -1; }
+else { trendsSortKey = key; trendsSortDir = -1; }
+updateTrendsHeaderIndicators();
 if (!lastTrendsSeries || !lastTrendsSeries.length) return;
 const sorted = sortedTrendsSeries(lastTrendsSeries);
 renderTrendsChart(sorted);
 renderTrendsTable(sorted, lastTrendsMetric);
 renderTrendsInsights(sorted, lastTrendsMetric);
-}
-function toggleTrendsSortDir() {
-trendsSortDir = trendsSortDir * -1;
-const btn = document.getElementById('trends-sort-dir-btn');
-if (btn) btn.textContent = trendsSortDir === -1 ? 'High → Low' : 'Low → High';
-onTrendsDataSort();
 }
 
 async function loadTrends() {
