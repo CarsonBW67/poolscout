@@ -981,6 +981,18 @@ thead th { background: rgba(255,255,255,0.35); }
 </div>
 </div>
 <div id="trends-chart-legend"></div>
+<div class="picker-controls" id="trends-sort-bar">
+<span class="label">Sort data</span>
+<select id="trends-data-sort-select" onchange="onTrendsDataSort()">
+<option value="change" selected>% Change</option>
+<option value="end">End value</option>
+<option value="start">Start value</option>
+<option value="high">High</option>
+<option value="low">Low</option>
+<option value="range">Range (volatility)</option>
+</select>
+<button class="ghost active" type="button" id="trends-sort-dir-btn" onclick="toggleTrendsSortDir()">High → Low</button>
+</div>
 <div class="table-wrap trends-table-card reveal">
 <table>
 <thead>
@@ -2254,6 +2266,48 @@ btn.textContent = original;
 }
 }
 
+let trendsSortKey = 'change';
+let trendsSortDir = -1;
+let lastTrendsMetric = 'price';
+function trendsSortValue(s) {
+if (trendsSortKey === 'change') return (s.pct_change === null || s.pct_change === undefined) ? null : s.pct_change;
+if (trendsSortKey === 'end') return (s.end === null || s.end === undefined) ? null : s.end;
+if (trendsSortKey === 'start') return (s.start === null || s.start === undefined) ? null : s.start;
+if (trendsSortKey === 'high') return (s.high === null || s.high === undefined) ? null : s.high;
+if (trendsSortKey === 'low') return (s.low === null || s.low === undefined) ? null : s.low;
+if (trendsSortKey === 'range') {
+if (s.high === null || s.high === undefined || s.low === null || s.low === undefined || !s.start) return null;
+return (s.high - s.low) / Math.abs(s.start) * 100;
+}
+return null;
+}
+function sortedTrendsSeries(series) {
+const arr = (series || []).slice();
+arr.sort((a, b) => {
+const va = trendsSortValue(a), vb = trendsSortValue(b);
+if (va === null && vb === null) return 0;
+if (va === null) return 1;
+if (vb === null) return -1;
+return (va - vb) * trendsSortDir;
+});
+return arr;
+}
+function onTrendsDataSort() {
+const sel = document.getElementById('trends-data-sort-select');
+if (sel) trendsSortKey = sel.value;
+if (!lastTrendsSeries || !lastTrendsSeries.length) return;
+const sorted = sortedTrendsSeries(lastTrendsSeries);
+renderTrendsChart(sorted);
+renderTrendsTable(sorted, lastTrendsMetric);
+renderTrendsInsights(sorted, lastTrendsMetric);
+}
+function toggleTrendsSortDir() {
+trendsSortDir = trendsSortDir * -1;
+const btn = document.getElementById('trends-sort-dir-btn');
+if (btn) btn.textContent = trendsSortDir === -1 ? 'High → Low' : 'Low → High';
+onTrendsDataSort();
+}
+
 async function loadTrends() {
 const status = document.getElementById('trends-status');
 const addresses = Array.from(trendsSelectedPools);
@@ -2280,9 +2334,11 @@ scoutData.forEach(p => { nameByAddress[p.address] = p.name; });
 const series = data.series.map(s => Object.assign({}, s, { name: nameByAddress[s.address] || s.address }));
 const liveCount = series.filter(s => s.mode === 'live').length;
 status.textContent = series.length + ' pool(s) · ' + liveCount + ' live, ' + (series.length - liveCount) + ' sample.';
-renderTrendsChart(series);
-renderTrendsTable(series, metric);
-renderTrendsInsights(series, metric);
+lastTrendsMetric = metric;
+const sorted = sortedTrendsSeries(series);
+renderTrendsChart(sorted);
+renderTrendsTable(sorted, metric);
+renderTrendsInsights(sorted, metric);
 } catch (err) {
 status.textContent = 'Failed to load trends: ' + err;
 }
