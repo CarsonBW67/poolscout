@@ -6,7 +6,7 @@ on top of the CoinGecko API's onchain data (network: `solana`).
 **Demo video (2:46):** https://www.youtube.com/watch?v=Er16WggCfZs
 **Development log:** see [HACKATHON_CHANGELOG.md](HACKATHON_CHANGELOG.md) — everything was built during the hackathon, from 1 Dec 2026.
 
-It has three views, plus a per-token detail page:
+It has four views, plus a per-token detail page:
 - **Scout** — pulls new and trending Solana pools from CoinGecko, scores
 each one against a transparent set of risk rules, and shows a daily brief
 with the exact reasons for every score. Verdicts describe observed risk
@@ -16,6 +16,18 @@ research signals, not investment advice.
 price, market cap, FDV, liquidity, pool age, 24h volume, and whatever
 security/metadata CoinGecko's onchain API exposes for that token. Every
 figure is shown next to the exact endpoint it came from.
+- **Discover (on Scout)** — keyword search, one unified filter + sort zone
+(All / Imported / Liked), heart likes, and an **Import** button that pulls
+any Solana token by address into the list as a scored row (violet glass
+"Imported" badge). Imports and likes persist in the browser
+(localStorage), so they are still there on the next visit.
+- **Share** — Market Share & Compare: the same coin selection as Trends
+(with the same Imported / Liked filters and price / score sorting) shown
+as a share pie with a dashed market-average (equal-share) overlay that can
+be toggled off, plus a multiples bar chart where the smallest selected
+coin counts as 100% and hovering shows exact figures. A frosted-glass
+switch flips the metric between market share (liquidity) and value
+(price), and an AI investigation button summarises the comparison.
 Every number on screen is either a live CoinGecko API response or, when no
 live data is available, built-in **SAMPLE** data clearly labelled with a
 banner: "SAMPLE DATA — add a CoinGecko API key for live data".
@@ -138,7 +150,9 @@ Score is clamped to 0–100. Verdicts:
 
 ## API endpoints
 
-- `GET /` — the single-page app (Scout / Trends / Diligence tabs + token detail view)
+- `GET /` — the single-page app (Scout / Diligence / Trends / Share tabs + token detail view)
+- `GET /api/token/{token_address}` — a scored Scout-style pool entry for any token address (powers homepage Import)
+- `POST /api/share/explain` — `{metric, coins}` → Gemini investigation summary for the Share comparison (rule-based fallback)
 - `GET /api/scout` — `{mode: "live"|"sample", pools: [...]}`
 - `POST /api/trends/explain` — `{addresses, metric, range}` → Gemini investigation summary of the selected Trends pools (rule-based fallback)
 - `POST /api/agent` — `{token_address}` → research-agent report (tool steps, risk / positive / unknown signals, data confidence, explanation)
