@@ -2,11 +2,15 @@
 
 PoolScout is a Solana new-pool risk scout + token due-diligence agent, built
 on top of the CoinGecko API's onchain data (network: `solana`).
-It has two views:
+**Live demo:** https://poolscout-fawn.vercel.app
+**Demo video (2:46):** https://www.youtube.com/watch?v=Er16WggCfZs
+
+It has three views, plus a per-token detail page:
 - **Scout** — pulls new and trending Solana pools from CoinGecko, scores
-each one against a transparent set of risk rules, and shows a daily brief:
-which pools look worth a look, which are speculative, and which should be
-avoided — with the exact reasons for every score.
+each one against a transparent set of risk rules, and shows a daily brief
+with the exact reasons for every score. Verdicts describe observed risk
+signals (lower / mixed / higher) from public market data — they are
+research signals, not investment advice.
 - **Diligence** — paste any Solana token address and get a one-page memo:
 price, market cap, FDV, liquidity, pool age, 24h volume, and whatever
 security/metadata CoinGecko's onchain API exposes for that token. Every
@@ -99,20 +103,20 @@ Shown next to every pool in the Scout tab, and implemented in
 | $10,000 ≤ Liquidity < $50,000 | -20 |
 | Pool age < 1 hour (brand new) | -15 |
 | 1 hour ≤ Pool age < 24 hours | -5 |
-| 24h volume / liquidity ratio > 20 (wash-trade smell) | -15 |
-| 24h volume / liquidity ratio < 0.05 (dead pool) | -10 |
-| 24h buys = 0 or 24h sells = 0 (one-sided trading) | -10 |
+| 24h volume / liquidity ratio > 20 (unusually high — a signal, not proof of wash trading) | -15 |
+| 24h volume / liquidity ratio < 0.05 (very low activity) | -10 |
+| 24h buys = 0 or 24h sells = 0 (one-sided flow) | -10 |
 | Reserve (liquidity) data missing | -10 |
 | Price data missing | -10 |
 
 Score is clamped to 0–100. Verdicts:
-- **70+** → "Worth a look"
-- **40–69** → "Speculative"
-- **below 40** → "Avoid"
+- **70+** → "Lower risk signals"
+- **40–69** → "Mixed risk signals"
+- **below 40** → "Higher risk signals"
 
 ## API endpoints
 
-- `GET /` — the single-page app (Scout / Diligence tabs)
+- `GET /` — the single-page app (Scout / Trends / Diligence tabs + token detail view)
 - `GET /api/scout` — `{mode: "live"|"sample", pools: [...]}`
 - `GET /api/diligence/{token_address}` — `{mode, token_address, memo}` where
 every memo field is `{value, source}`, or a clear error JSON if the token
