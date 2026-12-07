@@ -1,0 +1,56 @@
+# Hackathon Changelog
+
+PoolScout was built from scratch for the Superteam Earn **"Long Tail: AI
+Agents with CoinGecko Data"** hackathon. Project build started **1 Dec 2026**.
+This log records what was added, and when, so the development history is easy
+to verify against the git history of this repository.
+
+## 2026-12-05 — Project created
+
+- Initial build: **Scout** (Solana new + trending pools from the CoinGecko
+  onchain API, scored by a transparent rule engine in `app/scoring.py`) and
+  **Diligence** (per-token memo where every figure is shown next to the exact
+  CoinGecko endpoint it came from).
+- Live / SAMPLE data modes: when no live data is available the app falls back
+  to clearly labelled built-in SAMPLE data, never presented as real.
+- Deployed to Vercel (FastAPI on serverless); public GitHub repository.
+- CoinGecko Analyst API access granted for the hackathon and wired in.
+
+## 2026-12-06 — Trends, redesign, demo
+
+- Diligence verified end-to-end against live CoinGecko data.
+- Full frontend redesign (dark theme, verdict filters, sortable columns,
+  skeleton loading, mobile card layout).
+- **Trends** tab: compare up to 8 pools by price or volume over 1H / 24H /
+  7D / 30D using CoinGecko OHLCV. Liquidity has no OHLCV history, so it is
+  shown as a current-value strip and never presented as a trend.
+- Chart gridlines and end-of-line value labels.
+- README screenshots; 3-minute demo video recorded and published on YouTube
+  (link in README).
+
+## 2026-12-07 — Light redesign, token detail, research agent
+
+- Light **Liquid Glass** redesign (frosted-glass panels, animated ambient
+  background, interactive data throughout).
+- **Token detail view**: stat cards, price chart with range switching, all
+  pools for the token, and the Scout risk card — opened by clicking any pool
+  row in Scout.
+- **Score breakdown**: every score is decomposed into five categories
+  (liquidity, age, volume, activity, data), shown as chips in Scout and bars
+  in the detail view. A **scoring-criteria selector** lets users exclude a
+  category and watch scores, verdicts and reasons recompute — the default is
+  all categories on, i.e. the original criteria.
+- **Neutral verdicts** ("Lower / Mixed / Higher risk signals") and softened
+  risk wording: signals are described as observations with limits (e.g. a
+  high volume/liquidity ratio "cannot establish wash trading" on its own).
+- **Agent notes** (Observation / Interpretation / Limits) on the risk card,
+  and a last-updated timestamp on the Scout data status.
+- **AI Research Agent** (`POST /api/agent`): orchestrates CoinGecko tools
+  (token info + data + pools, top holders, pool OHLCV), runs the risk
+  engine, and presents Risk signals / Positive signals / Unknowns plus a
+  separate **Data Confidence** rating. The explanation layer is written by
+  Google Gemini (free tier) from the computed facts only — it is instructed
+  never to invent numbers — and falls back to a clearly labelled rule-based
+  summary when no Gemini key is configured.
+- Holder concentration and mint/freeze authority are surfaced when
+  CoinGecko reports them, and listed under **Unknowns** when it does not.
