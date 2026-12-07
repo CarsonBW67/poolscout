@@ -53,7 +53,16 @@ RANGE_PARAMS: dict[str, dict[str, Any]] = {
 
 # ---------------------------------------------------------------------------
 class CoinGeckoError(Exception):
-    """Raised whenever a live CoinGecko call cannot be completed or parsed."""
+    """Raised whenever a live CoinGecko call cannot be completed or parsed.
+
+    ``status`` carries the upstream HTTP status when there is one (404 =
+    genuinely not found, 429 = rate limited, 5xx = upstream unavailable);
+    None means a network/parse failure. Callers must not treat upstream
+    failures as "token not found"."""
+
+    def __init__(self, message: str = "", status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 def get_plan_config() -> dict[str, Any]:
@@ -91,9 +100,12 @@ async def _get(path: str) -> dict[str, Any]:
             response = await client.get(url, headers=config["headers"])
             if response.status_code != 200:
                 raise CoinGeckoError(
-                    f"CoinGecko returned HTTP {response.status_code} for {path}: {response.text[:200]}"
+                    f"CoinGecko returned HTTP {response.status_code} for {path}: {response.text[:200]}",
+                    status=response.status_code,
                 )
             return response.json()
+    except CoinGeckoError:
+        raise
     except httpx.HTTPError as exc:
         raise CoinGeckoError(f"Network error calling CoinGecko {path}: {exc}") from exc
     except ValueError as exc:  # JSON decode error
@@ -243,7 +255,7 @@ async def fetch_token_diligence_live(address: str) -> dict:
     info_attrs = info_data.get("attributes", {}) if isinstance(info_data, dict) else {}
     data_attrs = data_data.get("attributes", {}) if isinstance(data_data, dict) else {}
     if not info_attrs and not data_attrs:
-        raise CoinGeckoError(f"No token found for address {address}")
+        raise CoinGeckoError(f"No token found for address {address}", status=404)
     volume_usd = _attr(data_attrs, "volume_usd", {}) or {}
     pools_data = pools_payload.get("data", []) or []
     normalized_pools = [_normalize_pool(p, pools_path) for p in pools_data]
