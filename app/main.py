@@ -2389,17 +2389,34 @@ def _build_signals(scored, memo, extras, holders_result):
     gt = _memo_value(memo, "gt_score")
     if isinstance(gt, (int, float)) and gt >= 70:
         positive.append(f"GeckoTerminal score {gt}")
-    if holders_result and holders_result.get("top10_share_pct") is not None:
-        share = holders_result["top10_share_pct"]
+    share = holders_result.get("top10_share_pct") if holders_result else None
+    if share is None:
+        dist = extras.get("holders_distribution") or {}
+        raw_top10 = dist.get("top_10") if isinstance(dist, dict) else None
+        try:
+            share = float(raw_top10) if raw_top10 is not None else None
+        except (TypeError, ValueError):
+            share = None
+    if share is not None:
         if share >= 50:
             risk.append(f"Top 10 holders control {share}% of supply - concentrated")
         else:
-            positive.append(f"Top 10 holders hold {share}% of supply")
+            positive.append(f"Top 10 holders hold {share}% of supply (CoinGecko token info)")
     else:
         unknowns.append("Holder concentration - not available from CoinGecko for this token")
     if extras.get("holders_count"):
         positive.append(f"Holder count reported by CoinGecko: {extras['holders_count']}")
-    if not extras.get("mint_authority") and not extras.get("freeze_authority"):
+    mint_auth = extras.get("mint_authority")
+    freeze_auth = extras.get("freeze_authority")
+    if mint_auth == "no":
+        positive.append("Mint authority: none (CoinGecko reports 'no' - supply cannot be inflated by minting)")
+    elif mint_auth:
+        risk.append("Mint authority is still held - new supply can be minted")
+    if freeze_auth == "no":
+        positive.append("Freeze authority: none (CoinGecko reports 'no')")
+    elif freeze_auth:
+        risk.append("Freeze authority is still held - holder balances can be frozen")
+    if not mint_auth and not freeze_auth:
         unknowns.append("Mint / freeze authority - not reported in token info")
     present = 0
     missing: list[str] = []
@@ -2426,10 +2443,16 @@ def _build_signals(scored, memo, extras, holders_result):
 def _rules_explain(facts: dict) -> str:
     name = facts.get("name") or "This token"
     symbol = facts.get("symbol") or ""
+    def _fmt_money(v):
+        return f"${v:,.0f}" if isinstance(v, (int, float)) else "n/a"
+
+    def _fmt_price(v):
+        return f"${v:,.6g}" if isinstance(v, (int, float)) else "n/a"
+
     obs = (
         f"{name} ({symbol}) scores {facts.get('score')} ({facts.get('verdict')}) on its main pool "
-        f"{facts.get('pool_name')}; price {facts.get('price_usd')}, liquidity {facts.get('liquidity_usd')}, "
-        f"24h volume {facts.get('volume_24h_usd')}, 24h price change {facts.get('price_change_24h_pct')}."
+        f"{facts.get('pool_name')}; price {_fmt_price(facts.get('price_usd'))}, liquidity {_fmt_money(facts.get('liquidity_usd'))}, "
+        f"24h volume {_fmt_money(facts.get('volume_24h_usd'))}, 24h price change {facts.get('price_change_24h_pct')}%."
     )
     bd = facts.get("breakdown") or {}
     top_key = min(bd, key=lambda k: bd.get(k) or 0) if bd else None
