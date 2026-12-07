@@ -2481,6 +2481,13 @@ async def _gemini_explain(facts: dict) -> str | None:
 
 @app.post("/api/agent")
 async def api_agent(payload: dict) -> JSONResponse:
+    try:
+        return await _run_agent(payload)
+    except Exception as exc:  # surface the failure honestly instead of a bare 500
+        return JSONResponse({"error": f"Agent failed: {type(exc).__name__}: {exc}"}, status_code=500)
+
+
+async def _run_agent(payload: dict) -> JSONResponse:
     address = str((payload or {}).get("token_address") or "").strip()
     if not address:
         return JSONResponse({"error": "token_address is required"}, status_code=400)
@@ -2512,7 +2519,7 @@ async def api_agent(payload: dict) -> JSONResponse:
         try:
             holders_result = await fetch_top_holders_live(address)
             steps.append({"tool": "get_top_holders", "status": "ok", "detail": "CoinGecko onchain API"})
-        except CoinGeckoError:
+        except Exception:
             steps.append({"tool": "get_top_holders", "status": "unavailable", "detail": "Not available for this token or plan"})
     else:
         steps.append({"tool": "get_top_holders", "status": "unavailable", "detail": "Not queried in SAMPLE mode"})
@@ -2526,7 +2533,7 @@ async def api_agent(payload: dict) -> JSONResponse:
             if len(candles) >= 2 and candles[0].get("c"):
                 change_pct = round((candles[-1]["c"] / candles[0]["c"] - 1) * 100, 2)
             steps.append({"tool": "get_pool_ohlcv (24H)", "status": "ok" if change_pct is not None else "unavailable", "detail": "Main pool price history"})
-        except CoinGeckoError:
+        except Exception:
             steps.append({"tool": "get_pool_ohlcv (24H)", "status": "unavailable", "detail": "No OHLCV history"})
     signals, confidence = _build_signals(scored, memo_full, extras, holders_result)
     facts = {
