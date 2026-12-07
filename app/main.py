@@ -2486,22 +2486,31 @@ async def _gemini_explain(facts: dict) -> tuple[str | None, str | None]:
         "is listed under unknowns, state that it could not be verified. Do not give investment advice.\n\nFacts: "
         + _json.dumps(facts, default=str)
     )
+    # Model availability differs per account (e.g. gemini-2.5-flash is closed
+    # to new users), so try the current free-tier Flash models in order.
+    models = ["gemini-3-flash", "gemini-2.5-flash-lite", "gemini-3-flash-preview", "gemini-2.0-flash", "gemini-flash-latest"]
+    last_err = "no model attempted"
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(
-                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-                params={"key": api_key},
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.3, "maxOutputTokens": 700},
-                },
-            )
-        if resp.status_code != 200:
-            return None, ("HTTP %s: %s" % (resp.status_code, resp.text[:160])).replace(api_key, "***")
-        data = resp.json()
-        parts = data["candidates"][0]["content"]["parts"]
-        text = "".join(part.get("text", "") for part in parts).strip()
-        return (text or None), (None if text else "empty response")
+            for model in models:
+                resp = await client.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    params={"key": api_key},
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 700},
+                    },
+                )
+                if resp.status_code != 200:
+                    last_err = ("HTTP %s on %s: %s" % (resp.status_code, model, resp.text[:200])).replace(api_key, "***")
+                    continue
+                data = resp.json()
+                parts = data["candidates"][0]["content"]["parts"]
+                text = "".join(part.get("text", "") for part in parts).strip()
+                if text:
+                    return text, model
+                last_err = f"empty response from {model}"
+        return None, last_err
     except Exception as exc:
         return None, ("%s: %s" % (type(exc).__name__, str(exc)[:120])).replace(api_key, "***")
 
@@ -2584,7 +2593,7 @@ async def _run_agent(payload: dict) -> JSONResponse:
     text, gemini_err = await _gemini_explain(facts)
     if text:
         source = "gemini"
-        steps.append({"tool": "generate_explanation (Gemini)", "status": "ok", "detail": "Google Gemini"})
+        steps.append({"tool": "generate_explanation (Gemini)", "status": "ok", "detail": f"Google Gemini ({gemini_err})"})
     else:
         text = _rules_explain(facts)
         source = "rules"
