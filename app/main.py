@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 import asyncio
 import json
 import os
+import time
 
 import httpx
 
@@ -3371,15 +3372,18 @@ async def _gemini_generate(prompt: str) -> tuple[str | None, str | None]:
     # to new users), so try the current free-tier Flash models in order.
     models = ["gemini-3-flash-preview", "gemini-3-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest"]
     last_err = "no model attempted"
+    deadline = time.monotonic() + 25
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=20.0) as client:
             for model in models:
+                if time.monotonic() > deadline:
+                    break
                 resp = await client.post(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                     params={"key": api_key},
                     json={
                         "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": {"thinkingBudget": 1024}},
+                        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": {"thinkingBudget": 512}},
                     },
                 )
                 if resp.status_code != 200:
@@ -3697,16 +3701,19 @@ async def _gemini_fc_call(contents: list):
         return None, None, "GEMINI_API_KEY not set"
     models = ["gemini-3-flash-preview", "gemini-3-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest"]
     last_err = "no model attempted"
+    deadline = time.monotonic() + 25
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=20.0) as client:
             for model in models:
+                if time.monotonic() > deadline:
+                    break
                 resp = await client.post(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                     params={"key": api_key},
                     json={
                         "contents": contents,
                         "tools": [{"functionDeclarations": _FC_TOOLS}],
-                        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": {"thinkingBudget": 1024}},
+                        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": {"thinkingBudget": 512}},
                     },
                 )
                 if resp.status_code != 200:
@@ -3811,7 +3818,7 @@ async def _run_agent(payload: dict) -> JSONResponse:
     )
     if os.environ.get("GEMINI_API_KEY"):
         try:
-            return await asyncio.wait_for(_agent_fc(_agent_ctx(address)), timeout=50)
+            return await asyncio.wait_for(_agent_fc(_agent_ctx(address)), timeout=35)
         except _AgentNotFound:
             return not_found
         except (_FCUnavailable, asyncio.TimeoutError):
