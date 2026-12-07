@@ -57,3 +57,7 @@ to verify against the git history of this repository.
 - The token detail header gained **Diligence** and **+ Trends** actions
   next to the token name, acting on the selected token (its main pool for
   Trends); a pool added from a token page stays selected in Trends.
+- Trends gained a **Run AI investigation** button beside Compare (Gemini
+  comparison summary of the selected pools), and the Compare, Trends
+  investigation and detail-page investigation buttons share one
+  high-saturation red frosted-glass material.
