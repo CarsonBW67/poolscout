@@ -2476,12 +2476,12 @@ async def api_trends_explain(payload: dict):
         pools_all = get_sample_pools()
         mode = "sample"
     by_addr = {p.get("address"): p for p in pools_all}
-    timeframe, aggregate, limit = RANGE_PARAMS[rng]
+    params = RANGE_PARAMS[rng]
     facts_pools = []
     for addr in addresses:
         try:
             if mode == "live":
-                candles = await fetch_pool_ohlcv_live(addr, timeframe, aggregate, limit)
+                candles = await fetch_pool_ohlcv_live(addr, params["timeframe"], params["aggregate"], params["limit"])
             else:
                 candles = get_sample_ohlcv(addr, rng)
         except Exception:
