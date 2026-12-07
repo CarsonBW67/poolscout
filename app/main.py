@@ -306,6 +306,8 @@ tr.imported-row { background: linear-gradient(90deg, rgba(139, 92, 246, 0.10), r
 .share-avg-line { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 2px dashed rgba(60, 60, 80, 0.75); }
 .sortable-th { cursor: pointer; user-select: none; white-space: nowrap; }
 .sortable-th:hover { text-decoration: underline; }
+.sort-arrow { display: inline-block; margin-left: 7px; opacity: 0; transition: opacity 0.25s ease; }
+thead tr:hover .sort-arrow, .sortable-th:hover .sort-arrow { opacity: 1; }
 .share-avg-tag { position: absolute; top: calc(100% + 3px); transform: translateX(-50%); font-size: 10.5px; font-weight: 700; color: #14141c; white-space: nowrap; }
 .share-avg-line { border-left: 3px dashed #14141c; }
 #share-bars { padding-bottom: 22px; }
@@ -986,7 +988,7 @@ thead th { background: rgba(255,255,255,0.35); }
 <div class="table-wrap trends-table-card reveal">
 <table>
 <thead>
-<tr><th>Pool</th><th class="sortable-th" id="th-sort-start" onclick="onTrendsHeaderSort('start')">Start</th><th class="sortable-th" id="th-sort-end" onclick="onTrendsHeaderSort('end')">End</th><th class="sortable-th" id="th-sort-change" onclick="onTrendsHeaderSort('change')">% Change ∨</th><th class="sortable-th" id="th-sort-high" onclick="onTrendsHeaderSort('high')">High</th><th class="sortable-th" id="th-sort-low" onclick="onTrendsHeaderSort('low')">Low</th><th>Source</th></tr>
+<tr><th>Pool</th><th class="sortable-th" id="th-sort-start" onclick="onTrendsHeaderSort('start')">Start</th><th class="sortable-th" id="th-sort-end" onclick="onTrendsHeaderSort('end')">End</th><th class="sortable-th" id="th-sort-change" onclick="onTrendsHeaderSort('change')">% Change<span class="sort-arrow">∨</span></th><th class="sortable-th" id="th-sort-high" onclick="onTrendsHeaderSort('high')">High</th><th class="sortable-th" id="th-sort-low" onclick="onTrendsHeaderSort('low')">Low</th><th>Source</th></tr>
 </thead>
 <tbody id="trends-table-body"></tbody>
 </table>
@@ -2287,7 +2289,7 @@ function updateTrendsHeaderIndicators() {
 Object.keys(TRENDS_TH_LABELS).forEach(k => {
 const th = document.getElementById('th-sort-' + k);
 if (!th) return;
-th.textContent = TRENDS_TH_LABELS[k] + (trendsSortKey === k ? (trendsSortDir === -1 ? ' ∨' : ' ∧') : '');
+th.innerHTML = TRENDS_TH_LABELS[k] + (trendsSortKey === k ? '<span class="sort-arrow">' + (trendsSortDir === -1 ? '∨' : '∧') + '</span>' : '');
 });
 }
 function onTrendsHeaderSort(key) {
