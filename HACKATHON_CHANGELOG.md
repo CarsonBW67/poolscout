@@ -80,6 +80,10 @@ to verify against the git history of this repository.
   lines drawn over the charts (equal-share boundaries on the pie, a single
   "avg · Nx" tag under the last bar); both chart cards gained the glass
   sheen sweep and hover data tooltips.
+- Trends data sorting: a Sort data bar above the comparison table sorts
+  the compared pools by % change, end / start value, high, low or range
+  (volatility), high-to-low or low-to-high; the chart legend, chart draw
+  order and table all follow the chosen order without refetching.
 - Direct Solana RPC mint check (`app/solana.py`): `getAccountInfo` on the
   mint account, SPL Token / Token-2022 layout parsed on-chain - mint /
   freeze authority and supply verified without CoinGecko. Exposed as
