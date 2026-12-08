@@ -1,10 +1,13 @@
 # PoolScout
 
-PoolScout is a Solana new-pool risk scout + token due-diligence agent, built
-on top of the CoinGecko API's onchain data (network: `solana`).
+**Discover. Investigate. Explain.**
+
+PoolScout is an AI-powered Solana research agent for new-pool discovery,
+token due diligence and evidence-grounded market-move analysis, built on
+top of the CoinGecko API's onchain data (network: `solana`).
 **Live demo:** https://poolscout-fawn.vercel.app
 **Demo video (3:01):** https://www.youtube.com/watch?v=mPiETz1_hK8
-**Development log:** see [HACKATHON_CHANGELOG.md](HACKATHON_CHANGELOG.md) — everything was built during the hackathon (1–16 Dec 2026); the project build started 5 Dec 2026.
+**Development log:** see [HACKATHON_CHANGELOG.md](HACKATHON_CHANGELOG.md) — everything was built during the hackathon (1–15 Dec 2026); the project build started 5 Dec 2026.
 
 **Solana positioning:** market data comes from CoinGecko's onchain API
 (network: solana). Mint / freeze authority and total supply are additionally
@@ -27,6 +30,11 @@ figure is shown next to the exact endpoint it came from.
 any Solana token by address into the list as a scored row (violet glass
 "Imported" badge). Imports and likes persist in the browser
 (localStorage), so they are still there on the next visit.
+- **Trends** — pick pools (the shared checkbox picker, with the same
+Imported / Liked filters) and compare their price or volume-per-interval
+history from CoinGecko OHLCV over 1H / 24H / 7D / 30D, with a sortable
+results table, a current-liquidity strip, rule-based observations, and an
+AI investigation button that explains the comparison.
 - **Share** — Market Share & Compare: the same coin selection as Trends
 (with the same Imported / Liked filters and price / score sorting) shown
 as a share pie with a dashed market-average (equal-share) overlay that can
@@ -47,7 +55,10 @@ Standouts / Trends / Watch-outs from those figures only, labelled as
 Gemini-written or rule-based.
 Every number on screen is either a live CoinGecko API response or, when no
 live data is available, built-in **SAMPLE** data clearly labelled with a
-banner: "SAMPLE DATA — add a CoinGecko API key for live data".
+banner: "SAMPLE DATA — add a CoinGecko API key for live data". The one
+exception is mint / freeze authority and total supply, which are verified
+**directly against Solana RPC** rather than through CoinGecko — see
+"How Solana is used".
 Built for the Superteam Earn **"Long Tail: AI Agents with CoinGecko Data"**
 hackathon. Project build started 5 Dec 2026, during the hackathon period (from 1 Dec 2026).
 
@@ -274,9 +285,9 @@ curl -X POST https://poolscout-fawn.vercel.app/api/agent -H 'Content-Type: appli
 
 ![Research Agent report](screenshots/agent-report.png)
 
-**Trends — comparing pools over time (live OHLCV), with a sortable results table:**
+**Summary — AI brief over the most outstanding coins, with the Drivers section explaining why prices moved (evidence tools: categories, new-pool activity, Coin Insights):**
 
-![Trends comparison](screenshots/trends.png)
+![Summary with Drivers](screenshots/summary-drivers.png)
 
 ## Project layout
 
