@@ -36,7 +36,7 @@ from app.scoring import score_pool
 app = FastAPI(title="PoolScout")
 
 # ---------------------------------------------------------------------------
-# Frontend — single-page app, light UI, three tabs (Scout / Diligence / Trends).
+# Frontend — single-page app, light UI, five tabs (Scout / Diligence / Trends / Share / Summary).
 # ---------------------------------------------------------------------------
 INDEX_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -747,6 +747,64 @@ input[type="text"] { width: 100%; }
 @media (max-width: 760px) {
 .detail-header { flex-wrap: wrap; }
 }
+/* ---------- v2 polish: header panel, sticky tabs, buttons, summary ---------- */
+html, body { overflow-x: hidden; }
+body { max-width: 100vw; }
+button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+button:focus { outline: none; }
+button:active, button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+@media (hover: none) {
+button.primary:hover, .ai-run-btn:hover, .hero-stat:hover, .like-btn:hover { transform: none; }
+}
+.hero-inner { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 20px; }
+.hero-panel {
+background: var(--panel);
+border: 1px solid var(--border);
+border-radius: 16px;
+box-shadow: var(--shadow);
+padding: 14px 16px;
+-webkit-backdrop-filter: blur(14px) saturate(1.6);
+backdrop-filter: blur(14px) saturate(1.6);
+}
+.hero-panel .hero-stats { margin-top: 0; }
+.hero-source { display: flex; align-items: center; gap: 7px; margin-top: 10px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gold-ink); flex: none; }
+.live-dot.live { background: #0f9d68; box-shadow: 0 0 0 3px rgba(15, 157, 104, 0.18); }
+nav.tabs {
+position: sticky;
+top: 0;
+z-index: 60;
+background: rgba(246, 245, 241, 0.88);
+-webkit-backdrop-filter: blur(14px) saturate(1.6);
+backdrop-filter: blur(14px) saturate(1.6);
+border-bottom: 1px solid var(--border);
+padding: 12px 24px;
+flex-wrap: wrap;
+}
+.pick-chip { display: inline-block; margin: 2px 4px 2px 0; padding: 2px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); }
+.summary-sections h4 { margin: 12px 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--gold-ink); }
+.summary-sections p { margin: 0 0 6px; line-height: 1.55; }
+.trend-up { color: var(--worth); font-weight: 700; }
+.trend-down { color: var(--avoid); font-weight: 700; }
+.trend-flat { color: var(--muted); font-weight: 700; }
+@media (max-width: 760px) {
+main { padding: 16px 12px 48px; }
+.hero-inner { grid-template-columns: 1fr; padding: 26px 16px 20px; gap: 14px; }
+.hero-panel { width: 100%; }
+.hero-panel .hero-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.hero-stat { min-width: 0; padding: 8px 10px; }
+.hero-stat .hero-stat-num { font-size: 18px; }
+nav.tabs { padding: 10px 12px; gap: 6px; }
+.toolbar { margin-bottom: 12px; gap: 8px; }
+.table-wrap tbody tr { padding: 10px 12px 12px; }
+}
+@media (max-width: 560px) {
+nav.tabs { display: grid; grid-template-columns: repeat(5, 1fr); }
+nav.tabs button { padding: 9px 2px; font-size: 12.5px; min-height: 40px; }
+}
+@media (max-width: 340px) {
+nav.tabs { grid-template-columns: repeat(3, 1fr); }
+}
 
 /* ---------- density, whole-row detail trigger, score breakdown, light play ---------- */
 #tab-scout table { border-collapse: separate; border-spacing: 0; }
@@ -854,13 +912,15 @@ thead th { background: rgba(255,255,255,0.35); }
 </svg>
 </h1>
 <p class="hero-tagline">Solana new-pool risk scout &amp; token due-diligence agent.</p>
+</div>
+<div class="hero-panel">
 <div class="hero-stats" id="hero-stats">
 <div class="hero-stat"><div class="hero-stat-num" id="hero-stat-pools">0</div><div class="hero-stat-label">Pools scouted</div></div>
 <div class="hero-stat"><div class="hero-stat-num" id="hero-stat-worth">0</div><div class="hero-stat-label">Lower risk signals</div></div>
 <div class="hero-stat"><div class="hero-stat-num" id="hero-stat-mode">—</div><div class="hero-stat-label">Data mode</div></div>
 </div>
+<div class="hero-source"><span class="live-dot" id="hero-mode-dot"></span><span>Data: CoinGecko (onchain, network: solana)</span><span id="hero-updated"></span></div>
 </div>
-<div class="attribution">Data: CoinGecko (onchain, network: solana)</div>
 </div>
 </div>
 <div id="sample-banner">SAMPLE DATA — add a CoinGecko API key for live data</div>
@@ -869,6 +929,7 @@ thead th { background: rgba(255,255,255,0.35); }
 <button id="tab-btn-diligence" onclick="showTab('diligence')">Diligence</button>
 <button id="tab-btn-trends" onclick="showTab('trends')">Trends</button>
 <button id="tab-btn-share" onclick="showTab('share')">Share</button>
+<button id="tab-btn-summary" onclick="showTab('summary')">Summary</button>
 </nav>
 <main>
 <div class="page" style="padding:0;">
@@ -1002,9 +1063,7 @@ thead th { background: rgba(255,255,255,0.35); }
 <div class="label">AI investigation <span class="muted" id="trends-ai-source"></span></div>
 <div id="trends-ai-output"></div>
 </div>
-</div>
 </section>
-</div>
 <section id="tab-share" class="tab-content">
 <div class="toolbar">
 <span class="label" style="font-size:15px;color:var(--text);text-transform:none;letter-spacing:0;">Market Share &amp; Compare</span>
@@ -1055,6 +1114,41 @@ thead th { background: rgba(255,255,255,0.35); }
 <div class="label">AI investigation <span class="muted" id="share-ai-source"></span></div>
 <div id="share-ai-output"></div>
 </div>
+</section>
+<section id="tab-summary" class="tab-content">
+<div class="toolbar">
+<span class="label" style="font-size:15px;color:var(--text);text-transform:none;letter-spacing:0;">AI Summary</span>
+<div class="filter-group" id="summary-mode-group">
+<button class="active" data-smode="auto" onclick="setSummaryMode('auto', this)">Top 10 outstanding</button>
+<button data-smode="custom" onclick="setSummaryMode('custom', this)">My picks</button>
+</div>
+<button class="ai-run-btn" id="summary-ai-btn" type="button" onclick="generateSummary()">Generate AI summary</button>
+<span class="muted" id="summary-status">Stats for the 10 most outstanding coins in the current feed.</span>
+</div>
+<div class="table-wrap trends-pool-picker reveal" id="summary-picker-wrap" style="display:none">
+<div class="trends-pool-picker-header">
+<span class="label">Select coins (max 10)</span>
+</div>
+<div class="picker-controls">
+<div class="filter-group" id="summary-source-filter">
+<button class="active" data-src="all" onclick="setSummarySourceFilter('all', this)">All</button>
+<button data-src="imported" onclick="setSummarySourceFilter('imported', this)">Imported</button>
+<button data-src="liked" onclick="setSummarySourceFilter('liked', this)">Liked</button>
+</div>
+<label class="muted">Sort <select id="summary-sort-select" class="trends-select" onchange="onSummarySortSelect(this.value)">
+<option value="default">Default</option>
+<option value="price">Price</option>
+<option value="score">Score</option>
+</select></label>
+</div>
+<div id="summary-pool-list" class="muted">Load the Scout tab first to populate coins.</div>
+</div>
+<div id="summary-stats"></div>
+<div class="memo-card wide reveal" id="summary-ai-card" style="display:none">
+<div class="label">AI summary <span class="muted" id="summary-ai-source"></span></div>
+<div id="summary-ai-output"></div>
+</div>
+<p class="muted" id="summary-notes" style="white-space:pre-line;"></p>
 </section>
 <section id="tab-detail" class="tab-content">
 <div class="detail-header reveal">
@@ -1107,6 +1201,7 @@ thead th { background: rgba(255,255,255,0.35); }
 </table>
 </div>
 </section>
+</div>
 </main>
 <footer>
 PoolScout — built for the Superteam Earn "Long Tail: AI Agents with CoinGecko Data" hackathon.
@@ -1132,6 +1227,7 @@ document.querySelectorAll('nav.tabs button').forEach(el => el.classList.remove('
 document.getElementById('tab-' + name).classList.add('active');
 document.getElementById('tab-btn-' + name).classList.add('active');
 if (name === 'share' && typeof initShare === 'function') initShare();
+if (name === 'summary' && typeof initSummary === 'function') initSummary();
 }
 function setSampleBanner(isSample) {
 document.getElementById('sample-banner').style.display = isSample ? 'block' : 'none';
@@ -1456,6 +1552,7 @@ mergeImportedIntoScout();
 updateHeroStats(data);
 renderScoutTable();
 renderTrendsPoolPicker();
+if (typeof renderSummaryPicker === 'function') renderSummaryPicker();
 } catch (err) {
 status.textContent = 'Failed to load scout data.';
 body.innerHTML = '<tr class="empty-row"><td colspan="8" class="empty-state"><span class="big-icon">⚠️</span>Could not reach the PoolScout backend. ' + err + '</td></tr>';
@@ -1468,6 +1565,10 @@ animateCount(document.getElementById('hero-stat-pools'), pools.length);
 animateCount(document.getElementById('hero-stat-worth'), worthCount);
 const modeEl = document.getElementById('hero-stat-mode');
 if (modeEl) modeEl.textContent = data.mode === 'live' ? 'LIVE' : 'SAMPLE';
+const dotEl = document.getElementById('hero-mode-dot');
+if (dotEl) dotEl.classList.toggle('live', data.mode === 'live');
+const updEl = document.getElementById('hero-updated');
+if (updEl) { const n = new Date(); updEl.textContent = '· Updated ' + String(n.getHours()).padStart(2, '0') + ':' + String(n.getMinutes()).padStart(2, '0'); }
 }
 
 function animateCount(el, target) {
@@ -2827,6 +2928,154 @@ function attachDetailChartHover() {
   };
 }
 
+/* ---------- AI Summary tab ---------- */
+let summaryMode = 'auto';
+let summarySelected = new Set();
+let summarySourceFilter = 'all';
+let summarySortMode = 'default';
+let summaryStatsLoaded = false;
+const SUMMARY_MAX_PICKS = 10;
+
+function initSummary() {
+renderSummaryPicker();
+if (!summaryStatsLoaded) loadSummaryStats();
+}
+function setSummaryMode(mode, btn) {
+summaryMode = mode;
+document.querySelectorAll('#summary-mode-group button').forEach(b => b.classList.toggle('active', b === btn));
+document.getElementById('summary-picker-wrap').style.display = mode === 'custom' ? '' : 'none';
+document.getElementById('summary-ai-card').style.display = 'none';
+if (mode === 'custom') { renderSummaryPicker(); loadSummaryStats(); }
+else loadSummaryStats();
+}
+function setSummarySourceFilter(mode, btn) {
+summarySourceFilter = mode;
+document.querySelectorAll('#summary-source-filter button').forEach(b => b.classList.toggle('active', b === btn));
+renderSummaryPicker();
+}
+function onSummarySortSelect(mode) { summarySortMode = mode; renderSummaryPicker(); }
+function renderSummaryPicker() {
+const container = document.getElementById('summary-pool-list');
+if (!container) return;
+const all = pickerPools();
+if (all.length === 0) { container.innerHTML = '<span class="muted">Load the Scout tab first to populate coins.</span>'; return; }
+const view = applyPickerView(all, summarySourceFilter, summarySortMode);
+if (view.length === 0) { container.innerHTML = '<span class="muted">No coins match this filter.</span>'; return; }
+container.innerHTML = view.map(pool => {
+const checked = summarySelected.has(pool.address) ? 'checked' : '';
+const tag = poolIsImported(pool) ? ' <span class="imported-badge">Imported</span>' : '';
+return '<label class="trends-pool-label"><input type="checkbox" value="' + escHtml(pool.address) + '" ' + checked + ' onchange="onSummaryPoolToggle(this)">' + escHtml(pool.name) + tag + '</label>';
+}).join('');
+}
+function onSummaryPoolToggle(checkbox) {
+const address = checkbox.value;
+if (checkbox.checked) {
+if (summarySelected.size >= SUMMARY_MAX_PICKS) {
+checkbox.checked = false;
+document.getElementById('summary-status').textContent = 'Summary covers at most ' + SUMMARY_MAX_PICKS + ' coins — untick one first.';
+return;
+}
+summarySelected.add(address);
+} else {
+summarySelected.delete(address);
+}
+loadSummaryStats();
+}
+function summaryPayload() {
+if (summaryMode !== 'custom') return { selection: 'auto' };
+const addresses = Array.from(summarySelected);
+const pools = addresses.map(a => pickerPools().find(p => p.address === a)).filter(Boolean);
+return { selection: 'custom', addresses: addresses, pools: pools };
+}
+function trendCell(t) {
+if (!t || !t.direction || t.direction === 'unknown') return '<span class="muted">no history</span>';
+const cls = t.direction === 'up' ? 'trend-up' : (t.direction === 'down' ? 'trend-down' : 'trend-flat');
+const arrow = t.direction === 'up' ? '↑' : (t.direction === 'down' ? '↓' : '→');
+return '<span class="' + cls + '">' + arrow + ' ' + escHtml(t.display || '') + '</span>';
+}
+function renderSummaryStats(pack) {
+const wrap = document.getElementById('summary-stats');
+if (!pack || !pack.coins || pack.coins.length === 0) {
+wrap.innerHTML = '<div class="memo-card wide"><p class="muted" style="margin:0;">No coins to summarise right now.</p></div>';
+document.getElementById('summary-notes').textContent = '';
+return;
+}
+let html = '<div class="table-wrap"><table><thead><tr><th>Coin</th><th>Price</th><th>24h</th><th>24h Volume</th><th>Liquidity</th><th>Age</th><th>Score / Verdict</th><th>Trend 24H</th><th>Trend 7D</th></tr></thead><tbody>';
+pack.coins.forEach(c => {
+const chips = (c.picked_for || []).map(p => '<span class="pick-chip">' + escHtml(p.label) + '</span>').join('');
+html += '<tr>' +
+'<td data-label="Coin"><strong>' + escHtml(c.name) + '</strong><div>' + chips + '</div></td>' +
+'<td data-label="Price">' + escHtml(c.display.price) + '</td>' +
+'<td data-label="24h">' + escHtml(c.display.change_24h) + '</td>' +
+'<td data-label="24h Volume">' + escHtml(c.display.volume_24h) + '</td>' +
+'<td data-label="Liquidity">' + escHtml(c.display.liquidity) + '</td>' +
+'<td data-label="Age">' + escHtml(c.display.age) + '</td>' +
+'<td data-label="Score / Verdict"><span class="score">' + (c.score ?? 'n/a') + '</span> <span class="verdict ' + verdictClass(c.verdict || '') + '">' + escHtml(c.verdict || '') + '</span></td>' +
+'<td data-label="Trend 24H">' + trendCell((c.trends || {})['24H']) + '</td>' +
+'<td data-label="Trend 7D">' + trendCell((c.trends || {})['7D']) + '</td>' +
+'</tr>';
+});
+html += '</tbody></table></div>';
+wrap.innerHTML = html;
+document.getElementById('summary-notes').textContent = (pack.notes || []).join('\\n');
+const status = document.getElementById('summary-status');
+status.textContent = (pack.mode === 'live' ? 'Live from CoinGecko' : 'SAMPLE data') + ' · ' + pack.coins.length + ' coins' + (pack.selection === 'custom' ? ' (your picks)' : ' (top 10 outstanding)') + (pack.cached ? ' · cached' : '');
+}
+async function summaryFetch(ai) {
+const status = document.getElementById('summary-status');
+if (summaryMode === 'custom' && summarySelected.size === 0) {
+status.textContent = 'Tick at least one coin above, or switch to Top 10 outstanding.';
+return null;
+}
+const payload = summaryPayload();
+payload.ai = ai;
+const res = await fetch('/api/summary', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+const data = await res.json();
+if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+return data;
+}
+async function loadSummaryStats() {
+const status = document.getElementById('summary-status');
+try {
+status.textContent = 'Computing stats…';
+const data = await summaryFetch(false);
+if (!data) return;
+summaryStatsLoaded = true;
+renderSummaryStats(data.stats);
+} catch (err) {
+status.textContent = 'Summary stats failed: ' + err.message;
+}
+}
+async function generateSummary() {
+const btn = document.getElementById('summary-ai-btn');
+const status = document.getElementById('summary-status');
+btn.disabled = true;
+try {
+status.textContent = 'Computing stats, then writing the summary…';
+const data = await summaryFetch(true);
+if (!data) return;
+summaryStatsLoaded = true;
+renderSummaryStats(data.stats);
+const s = data.summary;
+const card = document.getElementById('summary-ai-card');
+card.style.display = '';
+document.getElementById('summary-ai-source').textContent = s.summary_mode === 'gemini'
+? '· written by Google Gemini' + (s.model ? ' (' + s.model + ')' : '') + ' from the stats above'
+: '· rule-based summary from the stats above' + (s.note ? ' — ' + s.note : '');
+document.getElementById('summary-ai-output').innerHTML =
+'<div class="summary-sections">' +
+'<h4>Standouts</h4><p>' + escHtml(s.sections.standouts) + '</p>' +
+'<h4>Trends</h4><p>' + escHtml(s.sections.trends) + '</p>' +
+'<h4>Watch-outs</h4><p>' + escHtml(s.sections.watch_outs) + '</p>' +
+'</div>';
+status.textContent = 'Summary ready — every figure comes from the stats table above.';
+} catch (err) {
+status.textContent = 'Summary failed: ' + err.message;
+} finally {
+btn.disabled = false;
+}
+}
+
 </script>
 </body>
 </html>
@@ -3935,3 +4184,688 @@ async def _run_agent(payload: dict) -> JSONResponse:
         return await _agent_pipeline(ctx)
     except _AgentNotFound:
         return not_found
+
+
+# ---------------------------------------------------------------------------
+# AI Summary — POST /api/summary
+#
+# A stats-first summary over the Scout feed's 10 most outstanding coins (or a
+# custom selection). The server computes every statistic first; Gemini may
+# only rephrase those facts into Standouts / Trends / Watch-outs prose, and
+# its draft is verified (structure, grounding, no advice language) before it
+# is shown — otherwise a deterministic rule-based summary from the same pack
+# is returned, labelled as such.
+# ---------------------------------------------------------------------------
+import re
+import statistics
+from datetime import datetime, timezone
+
+SUMMARY_MAX_COINS = 10
+SUMMARY_TREND_RANGES = ("24H", "7D")
+SUMMARY_FLAT_BAND_PCT = 1.0
+SUMMARY_THIN_LIQUIDITY_USD = 50_000
+SUMMARY_EXTREME_MOVE_PCT = 50.0
+_SUMMARY_FEED_TTL = 60.0
+_SUMMARY_OHLCV_TTL = 120.0
+_SUMMARY_CACHE_TTL = _AGENT_CACHE_TTL
+_SUMMARY_STATS_BUDGET = 24.0
+_SUMMARY_GEMINI_CUTOFF = 30.0
+_SUMMARY_OHLCV_CONCURRENCY = 5
+_SUMMARY_STATS_RATE_MAX = 30
+_SUMMARY_PICK_ORDER = ("gainer", "decliner", "volume", "liquidity", "score")
+_SUMMARY_VERDICTS = ("Lower risk signals", "Mixed risk signals", "Higher risk signals")
+_SUMMARY_SECTION_RE = re.compile(r"^[#*>\-\s]*(standouts|trends|watch[\s-]?outs)\s*[:\-]\s*(.*)$", re.I)
+_SUMMARY_NUM_RE = re.compile(r"([0-9][0-9,]*(?:\.[0-9]+)?)\s*([KMB])?", re.I)
+_SUMMARY_ADVICE_RE = re.compile(
+    r"\b(buy|sell|invest|investing|investment|recommend|price target|guaranteed|will (rise|fall|reach|moon|pump|dump))\b",
+    re.I,
+)
+_SUMMARY_FEED_CACHE: dict = {}
+_SUMMARY_OHLCV_CACHE: dict = {}
+_SUMMARY_STATS_CACHE: dict = {}
+_SUMMARY_TEXT_CACHE: dict = {}
+_SUMMARY_STATS_RATE: dict = {}
+_BASE58_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
+
+
+def _summary_stats_rate_check(request: Request) -> JSONResponse | None:
+    ip = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    hits = [t for t in _SUMMARY_STATS_RATE.get(ip, []) if now - t < _AI_RATE_WINDOW]
+    if len(hits) >= _SUMMARY_STATS_RATE_MAX:
+        return JSONResponse({"error": "Too many summary requests from this address - please wait a few minutes."}, status_code=429)
+    hits.append(now)
+    _SUMMARY_STATS_RATE[ip] = hits
+    return None
+
+
+def _sm_pct(v) -> str:
+    if v is None:
+        return "n/a"
+    return f"{v:+.1f}%"
+
+
+def _sm_money(v) -> str:
+    if v is None:
+        return "n/a"
+    a = abs(v)
+    if a >= 1e9:
+        return f"${v / 1e9:.2f}B"
+    if a >= 1e6:
+        return f"${v / 1e6:.2f}M"
+    if a >= 1e3:
+        return f"${v / 1e3:.1f}K"
+    return f"${v:.0f}"
+
+
+def _sm_price(v) -> str:
+    if v is None:
+        return "n/a"
+    if v >= 1:
+        return f"${v:,.2f}"
+    if v >= 0.01:
+        return f"${v:.4f}"
+    return f"${v:.8f}".rstrip("0").rstrip(".") if v else "$0"
+
+
+def _sm_age(hours) -> str:
+    if hours is None:
+        return "n/a"
+    if hours >= 48:
+        return f"{hours / 24:.1f}d"
+    if hours >= 1:
+        return f"{hours:.0f}h"
+    return f"{max(1, round(hours * 60))}m"
+
+
+def _summary_numbers(text: str) -> list[tuple[str, float]]:
+    out = []
+    for m in _SUMMARY_NUM_RE.finditer(text or ""):
+        bare = float(m.group(1).replace(",", ""))
+        mult = {"k": 1e3, "m": 1e6, "b": 1e9}.get((m.group(2) or "").lower(), 1.0)
+        out.append((m.group(0).strip(), bare * mult))
+    return out
+
+
+def _summary_ungrounded(text: str, facts: dict) -> list[str]:
+    allowed = {v for _, v in _summary_numbers(json.dumps(facts, ensure_ascii=False))}
+
+    def ok(v):
+        if v in allowed:
+            return True
+        for a in allowed:
+            if v == a or abs(v - a) <= 0.025 * max(abs(a), abs(v)) or (abs(v) >= 1 and abs(v - a) <= 0.051):
+                return True
+        return False
+
+    return [token for token, value in _summary_numbers(text) if not ok(value)]
+
+
+def _summary_sections(text: str) -> dict | None:
+    sections = {"standouts": "", "trends": "", "watch_outs": ""}
+    current = None
+    for raw in text.splitlines():
+        line = raw.strip().replace("**", "").replace("__", "")
+        m = _SUMMARY_SECTION_RE.match(line)
+        if m:
+            current = m.group(1).lower().replace("-", "_").replace(" ", "_")
+            if current == "watchouts":
+                current = "watch_outs"
+            sections[current] = m.group(2).strip()
+        elif current:
+            sections[current] += (" " + line) if sections[current] else line
+    if all(sections[k] for k in ("standouts", "trends", "watch_outs")):
+        return sections
+    return None
+
+
+def _summary_names(names: list[str], limit: int | None = None) -> str:
+    if not names:
+        return ""
+    if limit is None:
+        limit = len(names)
+    shown = names[:limit]
+    more = len(names) - len(shown)
+    if more > 0:
+        return ", ".join(shown) + f" and {more} more"
+    if len(shown) == 1:
+        return shown[0]
+    return ", ".join(shown[:-1]) + " and " + shown[-1]
+
+
+def _summary_text(sections: dict) -> str:
+    return f"Standouts: {sections['standouts']}\nTrends: {sections['trends']}\nWatch-outs: {sections['watch_outs']}"
+
+
+async def _summary_feed() -> tuple[list[dict], str]:
+    now = time.monotonic()
+    hit = _SUMMARY_FEED_CACHE.get("feed")
+    if hit and now - hit[0] < _SUMMARY_FEED_TTL:
+        return hit[1], hit[2]
+    try:
+        raw = await fetch_pools_live()
+        mode = "live"
+    except CoinGeckoError:
+        raw = get_sample_pools()
+        mode = "sample"
+    scored = [score_pool(pool) for pool in raw]
+    _SUMMARY_FEED_CACHE["feed"] = (now, scored, mode)
+    return scored, mode
+
+
+async def _summary_candles(address: str, rng: str, mode: str, sem: asyncio.Semaphore, deadline: float) -> tuple[str, str, list[dict]]:
+    key = (address, rng)
+    hit = _SUMMARY_OHLCV_CACHE.get(key)
+    if hit and time.monotonic() - hit[0] < _SUMMARY_OHLCV_TTL:
+        return address, rng, hit[1]
+    if time.monotonic() > deadline:
+        return address, rng, []
+    candles: list[dict] = []
+    async with sem:
+        try:
+            params = RANGE_PARAMS[rng]
+            candles = await fetch_pool_ohlcv_live(address, params["timeframe"], params["aggregate"], params["limit"])
+            if not candles:
+                raise CoinGeckoError(f"No OHLCV candles for {address}")
+        except CoinGeckoError:
+            candles = get_sample_ohlcv(address, rng)
+    _SUMMARY_OHLCV_CACHE[key] = (time.monotonic(), candles)
+    return address, rng, candles
+
+
+def _summary_trend(candles: list[dict]) -> dict:
+    closes = [c["c"] for c in candles if c.get("c") is not None]
+    vols = [c.get("v") or 0 for c in candles]
+    if len(closes) < 2 or not closes[0]:
+        return {"direction": "unknown", "change_pct": None, "display": "n/a", "volume_shift_pct": None, "candles": len(candles)}
+    change = (closes[-1] - closes[0]) / closes[0] * 100
+    if change > SUMMARY_FLAT_BAND_PCT:
+        direction = "up"
+    elif change < -SUMMARY_FLAT_BAND_PCT:
+        direction = "down"
+    else:
+        direction = "flat"
+    half = len(vols) // 2
+    v_first, v_second = sum(vols[:half]), sum(vols[half:])
+    vshift = ((v_second - v_first) / v_first * 100) if v_first else None
+    return {
+        "direction": direction,
+        "change_pct": round(change, 2),
+        "display": _sm_pct(change),
+        "volume_shift_pct": None if vshift is None else round(vshift, 1),
+        "candles": len(candles),
+    }
+
+
+def _summary_coin(pool: dict, picked_for: list[dict], trends: dict, mode: str) -> dict:
+    change = pool.get("price_change_24h_pct")
+    if change is None:
+        change = (trends.get("24H") or {}).get("change_pct")
+    liq = pool.get("liquidity_usd")
+    vol = pool.get("volume_24h_usd")
+    age = pool.get("age_hours")
+    txns = pool.get("txns_24h") or {}
+    buys, sells = txns.get("buys"), txns.get("sells")
+    risk: list[str] = []
+    if liq is not None and liq < SUMMARY_THIN_LIQUIDITY_USD:
+        risk.append(f"Liquidity is {_sm_money(liq)}, under the $50,000 thin-liquidity line")
+    if change is not None and abs(change) >= SUMMARY_EXTREME_MOVE_PCT and liq is not None and liq < SUMMARY_THIN_LIQUIDITY_USD:
+        risk.append(f"Moved {_sm_pct(change)} in 24h on under $50,000 of liquidity - thin liquidity can exaggerate moves")
+    if buys is not None and sells is not None and (buys + sells) >= 100:
+        if sells > 0 and buys / max(sells, 1) >= 3:
+            risk.append(f"One-sided flow in the last 24h ({buys} buys vs {sells} sells)")
+        elif buys > 0 and sells / max(buys, 1) >= 3:
+            risk.append(f"One-sided flow in the last 24h ({buys} buys vs {sells} sells)")
+    if age is not None and age < 24:
+        risk.append(f"Brand-new pool, {_sm_age(age)} old")
+    if liq and vol is not None and liq > 0 and vol / liq >= 5:
+        risk.append(f"24h volume is {vol / liq:.1f}x its liquidity - very high turnover for its size")
+    if all((trends.get(r) or {}).get("direction") == "unknown" for r in SUMMARY_TREND_RANGES):
+        risk.append("No OHLCV history in the 24H or 7D ranges yet")
+    display = {
+        "price": _sm_price(pool.get("price_usd")),
+        "change_24h": _sm_pct(change),
+        "volume_24h": _sm_money(vol),
+        "liquidity": _sm_money(liq),
+        "age": _sm_age(age),
+        "score": pool.get("score"),
+    }
+    return {
+        "name": pool.get("name") or "n/a",
+        "address": pool.get("address"),
+        "token_address": pool.get("token_address"),
+        "price_usd": pool.get("price_usd"),
+        "price_change_24h_pct": change,
+        "volume_24h_usd": vol,
+        "liquidity_usd": liq,
+        "age_hours": age,
+        "score": pool.get("score"),
+        "verdict": pool.get("verdict"),
+        "display": display,
+        "trends": trends,
+        "picked_for": picked_for,
+        "data_origin": pool.get("data_origin") or ("SAMPLE" if pool.get("source") == "SAMPLE" else "Scout feed"),
+        "risk_signals": risk,
+    }
+
+
+def _summary_rankings(feed: list[dict]) -> dict:
+    def val(p, field):
+        v = p.get(field)
+        return v if isinstance(v, (int, float)) else None
+
+    pools = list(feed)
+    return {
+        "gainer": sorted([p for p in pools if (val(p, "price_change_24h_pct") or 0) > 0], key=lambda p: -val(p, "price_change_24h_pct")),
+        "decliner": sorted([p for p in pools if (val(p, "price_change_24h_pct") or 0) < 0], key=lambda p: val(p, "price_change_24h_pct")),
+        "volume": sorted([p for p in pools if (val(p, "volume_24h_usd") or 0) > 0], key=lambda p: -val(p, "volume_24h_usd")),
+        "liquidity": sorted([p for p in pools if (val(p, "liquidity_usd") or 0) > 0], key=lambda p: -val(p, "liquidity_usd")),
+        "score": sorted([p for p in pools if val(p, "score") is not None], key=lambda p: -val(p, "score")),
+    }
+
+
+def _summary_pick_label(cat: str, pos: int, pool: dict) -> str:
+    if cat == "gainer":
+        return f"#{pos} 24h gainer ({_sm_pct(pool.get('price_change_24h_pct'))})"
+    if cat == "decliner":
+        return f"#{pos} 24h decliner ({_sm_pct(pool.get('price_change_24h_pct'))})"
+    if cat == "volume":
+        return f"#{pos} by 24h volume ({_sm_money(pool.get('volume_24h_usd'))})"
+    if cat == "liquidity":
+        return f"#{pos} by liquidity ({_sm_money(pool.get('liquidity_usd'))})"
+    return f"#{pos} Scout score ({pool.get('score')})"
+
+
+def _summary_pick(feed: list[dict], limit: int) -> tuple[list[tuple[dict, list[dict]]], list[str]]:
+    ranks = _summary_rankings(feed)
+    position = {cat: {p["address"]: i + 1 for i, p in enumerate(lst)} for cat, lst in ranks.items()}
+    picked: list[tuple[dict, list[dict]]] = []
+    seen: set = set()
+    cursors = {cat: 0 for cat in _SUMMARY_PICK_ORDER}
+    while len(picked) < limit:
+        progressed = False
+        for cat in _SUMMARY_PICK_ORDER:
+            if len(picked) >= limit:
+                break
+            lst = ranks[cat]
+            while cursors[cat] < len(lst) and lst[cursors[cat]]["address"] in seen:
+                cursors[cat] += 1
+            if cursors[cat] >= len(lst):
+                continue
+            pool = lst[cursors[cat]]
+            cursors[cat] += 1
+            seen.add(pool["address"])
+            reasons = [
+                {"category": c, "label": _summary_pick_label(c, position[c][pool["address"]], pool)}
+                for c in _SUMMARY_PICK_ORDER
+                if pool["address"] in position.get(c, {})
+            ]
+            picked.append((pool, reasons))
+            progressed = True
+        if not progressed:
+            break
+    skipped = [p.get("name") or p["address"] for p in feed if p["address"] not in seen]
+    return picked, skipped
+
+
+async def _summary_resolve_custom(addresses: list[str], snapshots, feed: list[dict], mode: str) -> tuple[list[tuple[dict, list[dict]]], list[str]]:
+    by_addr = {p["address"]: p for p in feed}
+    for snap in snapshots or []:
+        if isinstance(snap, dict) and snap.get("address"):
+            by_addr.setdefault(snap["address"], snap if snap.get("score") is not None else score_pool(snap))
+    picked: list[tuple[dict, list[dict]]] = []
+    skipped: list[str] = []
+    for addr in addresses:
+        pool = by_addr.get(addr)
+        if pool is None:
+            skipped.append(addr)
+            continue
+        picked.append((pool, [{"category": "custom", "label": "Picked by you"}]))
+    return picked, skipped
+
+
+def _summary_aggregate(coins: list[dict]) -> tuple[dict, dict, dict, list[dict]]:
+    def brief(c):
+        if c is None:
+            return None
+        return {
+            "name": c["name"],
+            "change_24h": c["display"]["change_24h"],
+            "volume_24h": c["display"]["volume_24h"],
+            "liquidity": c["display"]["liquidity"],
+            "score": c["score"],
+            "verdict": c["verdict"],
+        }
+
+    changes = [c["price_change_24h_pct"] for c in coins if c["price_change_24h_pct"] is not None]
+    up = sum(1 for v in changes if v > SUMMARY_FLAT_BAND_PCT)
+    down = sum(1 for v in changes if v < -SUMMARY_FLAT_BAND_PCT)
+    flat = len(changes) - up - down
+    median = statistics.median(changes) if changes else None
+    gainers = [c for c in coins if (c["price_change_24h_pct"] or 0) > 0]
+    decliners = [c for c in coins if (c["price_change_24h_pct"] or 0) < 0]
+    verdicts: dict[str, int] = {}
+    for c in coins:
+        if c.get("verdict"):
+            verdicts[c["verdict"]] = verdicts.get(c["verdict"], 0) + 1
+    trend_counts: dict[str, dict[str, int]] = {}
+    for rng in SUMMARY_TREND_RANGES:
+        counts: dict[str, int] = {}
+        for c in coins:
+            d = (c["trends"].get(rng) or {}).get("direction") or "unknown"
+            counts[d] = counts.get(d, 0) + 1
+        trend_counts[rng] = counts
+    volume_rising = [c["name"] for c in coins if ((c["trends"].get("24H") or {}).get("volume_shift_pct") or 0) > 50]
+    thin = [c["name"] for c in coins if c["liquidity_usd"] is not None and c["liquidity_usd"] < SUMMARY_THIN_LIQUIDITY_USD]
+    scores = [c["score"] for c in coins if c.get("score") is not None]
+    set_stats = {
+        "coin_count": len(coins),
+        "up_24h": up,
+        "down_24h": down,
+        "flat_24h": flat,
+        "median_change_24h_pct": None if median is None else round(median, 2),
+        "verdicts": verdicts,
+        "trend_counts": trend_counts,
+        "momentum_24h": {"volume_rising_count": len(volume_rising)},
+        "volume_rising_24h": volume_rising,
+        "thin_liquidity": thin,
+        "biggest_gainer": brief(max(gainers, key=lambda c: c["price_change_24h_pct"])) if gainers else None,
+        "biggest_decliner": brief(min(decliners, key=lambda c: c["price_change_24h_pct"])) if decliners else None,
+        "top_volume": brief(max(coins, key=lambda c: c["volume_24h_usd"] or 0)) if coins else None,
+        "top_liquidity": brief(max(coins, key=lambda c: c["liquidity_usd"] or 0)) if coins else None,
+        "top_score": brief(max(coins, key=lambda c: (c.get("score") or 0, c["liquidity_usd"] or 0))) if coins else None,
+    }
+    display = {
+        "median_change_24h": _sm_pct(median),
+        "total_volume_24h": _sm_money(sum(c["volume_24h_usd"] or 0 for c in coins)),
+        "total_liquidity": _sm_money(sum(c["liquidity_usd"] or 0 for c in coins)),
+        "avg_score": round(sum(scores) / len(scores), 1) if scores else None,
+    }
+    standouts = {
+        "biggest_gainer": set_stats["biggest_gainer"],
+        "biggest_decliner": set_stats["biggest_decliner"],
+        "top_volume": set_stats["top_volume"],
+        "top_liquidity": set_stats["top_liquidity"],
+        "top_score": set_stats["top_score"],
+    }
+    watch_outs = [
+        {"name": c["name"], "verdict": c.get("verdict"), "signals": c["risk_signals"]}
+        for c in coins if c["risk_signals"]
+    ]
+    return set_stats, display, standouts, watch_outs
+
+
+async def _summary_stats_pack(selection: str, addresses: list[str], snapshots, started: float) -> dict:
+    feed, mode = await _summary_feed()
+    sem = asyncio.Semaphore(_SUMMARY_OHLCV_CONCURRENCY)
+    deadline = started + _SUMMARY_STATS_BUDGET
+    cache_key = selection + "|" + ",".join(sorted(addresses))
+    hit = _SUMMARY_STATS_CACHE.get(cache_key)
+    if hit and time.monotonic() - hit[0] < _SUMMARY_CACHE_TTL:
+        return dict(hit[1], cached=True)
+
+    if selection == "custom":
+        picked, skipped = await _summary_resolve_custom(addresses, snapshots, feed, mode)
+    else:
+        # Ranking needs a 24h change per pool. Live pools carry CoinGecko's
+        # price_change_percentage.h24; when no pool has one (sample mode),
+        # derive it from 24H candles instead (cheap and deterministic there).
+        if feed and all(p.get("price_change_24h_pct") is None for p in feed):
+            results = await asyncio.gather(
+                *(_summary_candles(p["address"], "24H", mode, sem, deadline) for p in feed)
+            )
+            by_addr = {addr: candles for addr, _, candles in results}
+            for p in feed:
+                p["price_change_24h_pct"] = _summary_trend(by_addr.get(p["address"], []))["change_pct"]
+        picked, skipped = _summary_pick(feed, SUMMARY_MAX_COINS)
+
+    trend_jobs = [
+        _summary_candles(pool["address"], rng, mode, sem, deadline)
+        for pool, _ in picked for rng in SUMMARY_TREND_RANGES
+    ]
+    trend_results = await asyncio.gather(*trend_jobs) if trend_jobs else []
+    trends_by_addr: dict[str, dict] = {}
+    for addr, rng, candles in trend_results:
+        trends_by_addr.setdefault(addr, {})[rng] = _summary_trend(candles)
+    coins = [
+        _summary_coin(pool, reasons, trends_by_addr.get(pool["address"], {}), mode)
+        for pool, reasons in picked
+    ]
+    for coin in coins:
+        for rng in SUMMARY_TREND_RANGES:
+            coin["trends"].setdefault(rng, _summary_trend([]))
+    set_stats, display, standouts, watch_outs = _summary_aggregate(coins)
+    set_stats["display"] = display
+
+    notes = [
+        "- Standouts: who is moving and by how much - the biggest 24h gainers and decliners, the 24h volume and liquidity leaders, and the top Scout score.\n",
+        "- Trends: direction and momentum across the whole set - how many coins are up, down or flat over 24h and 7D, and where volume picked up in the second half of the 24h window.\n",
+        "- Watch-outs: the risk signals present in the set - thin liquidity, one-sided flow, very new pools, large moves on thin liquidity, missing history, sample data.\n",
+        f"Trend: close-to-close change over each OHLCV range ({', '.join(SUMMARY_TREND_RANGES)}); within +/-{SUMMARY_FLAT_BAND_PCT:g}% counts as flat. ",
+        "Direction: close-to-close change, |change| <= flat band = \"flat\".",
+        "24h change: CoinGecko's pool-feed price_change_percentage.h24 where available, otherwise the close-to-close change of 24H OHLCV candles.",
+        "Momentum compares the second half of the 24H window with the first.",
+        "Summary scores always use all five scoring criteria; the Scout criteria toggles only change the Scout view.",
+    ]
+    if selection != "custom":
+        notes.insert(0, "Top 10 outstanding: round-robin over the biggest 24h gainers and decliners, highest 24h volume, highest liquidity and highest Scout score in the current feed.")
+    if mode == "sample":
+        notes.append("SAMPLE data - CoinGecko was unreachable, so built-in sample pools and synthetic OHLCV are shown.")
+
+    pack = {
+        "selection": selection,
+        "mode": mode,
+        "feed_size": len(feed),
+        "flat_band_pct": SUMMARY_FLAT_BAND_PCT,
+        "trend_ranges": list(SUMMARY_TREND_RANGES),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "skipped": skipped,
+        "notes": notes,
+        "coins": coins,
+        "set": set_stats,
+        "display": display,
+        "standouts": standouts,
+        "watch_outs": watch_outs,
+        "cached": False,
+    }
+    _SUMMARY_STATS_CACHE[cache_key] = (time.monotonic(), pack)
+    return pack
+
+
+def _summary_facts(pack: dict) -> dict:
+    """The compact, display-formatted facts Gemini may use - nothing else."""
+    s = pack.get("set") or {}
+    d = pack.get("display") or {}
+
+    def trend_text(t):
+        if not t or t.get("direction") in (None, "unknown"):
+            return "no OHLCV history"
+        text = f"{t['direction']} {t['display']}"
+        if t.get("volume_shift_pct") is not None:
+            text += f", volume shift {t['volume_shift_pct']:+.0f}%"
+        return text
+
+    return {
+        "data_mode": pack.get("mode"),
+        "selection": "top 10 outstanding coins in the Scout feed" if pack.get("selection") == "auto" else "coins picked by the user",
+        "flat_band": f"+/-{pack.get('flat_band_pct', SUMMARY_FLAT_BAND_PCT):g}%",
+        "coin_count": s.get("coin_count"),
+        "up_24h": s.get("up_24h"),
+        "down_24h": s.get("down_24h"),
+        "flat_24h": s.get("flat_24h"),
+        "median_change_24h": d.get("median_change_24h"),
+        "total_volume_24h": d.get("total_volume_24h"),
+        "total_liquidity": d.get("total_liquidity"),
+        "average_scout_score": d.get("avg_score"),
+        "verdict_counts": s.get("verdicts"),
+        "trend_counts": s.get("trend_counts"),
+        "momentum_24h": s.get("momentum_24h"),
+        "volume_rising_in_second_half_of_24h": s.get("volume_rising_24h"),
+        "under_50k_liquidity": s.get("thin_liquidity"),
+        "coins": [
+            {
+                "name": c["name"],
+                "price": c["display"]["price"],
+                "change_24h": c["display"]["change_24h"],
+                "volume_24h": c["display"]["volume_24h"],
+                "liquidity": c["display"]["liquidity"],
+                "age": c["display"]["age"],
+                "verdict": c.get("verdict"),
+                "picked_for": [p["label"] for p in c.get("picked_for") or []],
+                **{f"trend_{rng}": trend_text(c["trends"].get(rng)) for rng in pack.get("trend_ranges") or []},
+            }
+            for c in pack.get("coins") or []
+        ],
+        "standouts": pack.get("standouts"),
+        "watch_outs": pack.get("watch_outs"),
+    }
+
+
+def _rules_summary(pack: dict) -> dict:
+    """Deterministic Standouts / Trends / Watch-outs from the stats pack."""
+    coins = pack.get("coins") or []
+    if not coins:
+        empty = "No coins were available to summarise."
+        return {"standouts": empty, "trends": empty, "watch_outs": empty}
+    s = pack.get("set") or {}
+    d = pack.get("display") or {}
+
+    parts: list[str] = []
+    gainer, decliner = s.get("biggest_gainer"), s.get("biggest_decliner")
+    if gainer:
+        parts.append(f"{gainer['name']} is the biggest 24h gainer in the set at {gainer['change_24h']}.")
+    if decliner:
+        parts.append(f"{decliner['name']} is the biggest 24h decliner at {decliner['change_24h']}.")
+    if not gainer and not decliner:
+        parts.append("No coin in the set has a 24h price change available.")
+    leaders: dict[str, list[str]] = {}
+    if s.get("top_volume"):
+        leaders.setdefault(s["top_volume"]["name"], []).append(f"leads 24h volume ({s['top_volume']['volume_24h']})")
+    if s.get("top_liquidity"):
+        leaders.setdefault(s["top_liquidity"]["name"], []).append(f"holds the deepest liquidity ({s['top_liquidity']['liquidity']})")
+    if s.get("top_score"):
+        leaders.setdefault(s["top_score"]["name"], []).append(f"has the highest Scout score ({s['top_score']['score']}, {s['top_score']['verdict']})")
+    extra = [name + " " + _summary_names(facts_, limit=len(facts_)) for name, facts_ in leaders.items()]
+    if extra:
+        parts.append("; ".join(extra) + ".")
+    standouts = " ".join(parts)
+
+    trend_bits: list[str] = []
+    def _counted(n, singular, plural):
+        return f"{n} {singular if n == 1 else plural}"
+
+    trend_bits.append(
+        f"{s.get('up_24h', 0)} of {s.get('coin_count', 0)} coins are up over 24h, "
+        f"{_counted(s.get('down_24h', 0), 'coin is', 'coins are')} down and "
+        f"{_counted(s.get('flat_24h', 0), 'coin is', 'coins are')} flat (within {pack.get('flat_band_pct', SUMMARY_FLAT_BAND_PCT):g}%)"
+        + (f", with a median change of {d.get('median_change_24h')}" if d.get("median_change_24h") not in (None, "n/a") else "")
+        + "."
+    )
+    tc7 = (s.get("trend_counts") or {}).get("7D") or {}
+    if tc7:
+        trend_bits.append(
+            f"Over 7D, {tc7.get('up', 0)} are up, {tc7.get('down', 0)} are down, {tc7.get('flat', 0)} are flat and "
+            f"{_counted(tc7.get('unknown', 0), 'coin has', 'coins have')} no OHLCV history."
+        )
+    if s.get("volume_rising_24h"):
+        trend_bits.append(f"Volume picked up in the second half of the 24h window for {_summary_names(s['volume_rising_24h'])}.")
+    trends = " ".join(trend_bits)
+
+    watch: list[str] = []
+    for item in pack.get("watch_outs") or []:
+        watch.append(f"{item['name']} ({item['verdict']}): " + "; ".join(item["signals"]) + ".")
+    v = s.get("verdicts") or {}
+    if v.get("Higher risk signals"):
+        watch.append(f"{v['Higher risk signals']} of the set show Higher risk signals.")
+    if pack.get("mode") == "sample":
+        watch.append("All figures in this summary come from SAMPLE data.")
+    if not watch:
+        watch.append("No major watch-outs in this set: no thin-liquidity, one-sided or brand-new pools among the selected coins.")
+    return {"standouts": standouts, "trends": trends, "watch_outs": " ".join(watch)}
+
+
+async def _gemini_summary(facts: dict) -> tuple:
+    prompt = (
+        "You are the PoolScout AI summary step. Summarise the selected coins using ONLY the figures "
+        "in the JSON facts below. Write exactly three short paragraphs, each on its own line, starting with "
+        "'Standouts:', 'Trends:' and 'Watch-outs:'.\n"
+        "Rules: copy figures exactly as written in the facts (for example '+12.4%' or '$1.25M'); never calculate, "
+        "re-round, estimate or invent a number, and leave out any figure that is not in the facts. Describe risk only "
+        "in neutral research language, no predictions. Plain text only - no markdown, no bullet points.\n\nFACTS:\n"
+        + json.dumps(facts, ensure_ascii=False)
+    )
+    return await _gemini_generate(prompt)
+
+
+@app.post("/api/summary")
+async def api_summary(payload: dict, request: Request):
+    want_ai = bool(payload.get("ai"))
+    limited = _ai_rate_check(request) if want_ai else _summary_stats_rate_check(request)
+    if limited is not None:
+        return limited
+    selection = payload.get("selection") or "auto"
+    if selection not in ("auto", "custom"):
+        return JSONResponse({"error": "selection must be 'auto' or 'custom'."}, status_code=400)
+    addresses: list[str] = []
+    if selection == "custom":
+        raw_addresses = payload.get("addresses")
+        if not isinstance(raw_addresses, list) or not raw_addresses:
+            return JSONResponse({"error": "Custom selection needs a non-empty 'addresses' list."}, status_code=400)
+        addresses = [a for a in raw_addresses if isinstance(a, str)][
+:SUMMARY_MAX_COINS]
+    snapshots = payload.get("pools") if isinstance(payload.get("pools"), list) else []
+    cache_key = selection + "|" + ",".join(sorted(addresses))
+
+    if want_ai:
+        hit = _SUMMARY_TEXT_CACHE.get(cache_key)
+        if hit and time.monotonic() - hit[0] < _SUMMARY_CACHE_TTL:
+            return JSONResponse(dict(hit[1]))
+
+    started = time.monotonic()
+    try:
+        pack = await _summary_stats_pack(selection, addresses, snapshots, started)
+    except Exception as exc:  # honest failure, never a fabricated pack
+        return JSONResponse({"error": f"Summary stats failed: {type(exc).__name__}: {exc}"}, status_code=500)
+    if not want_ai:
+        return JSONResponse({"stats": pack, "summary": None})
+
+    facts = _summary_facts(pack)
+    sections, model, note = None, None, None
+    if not pack["coins"]:
+        note = "no coins to summarise"
+    elif time.monotonic() - started > _SUMMARY_GEMINI_CUTOFF:
+        note = "Gemini skipped to stay inside the request deadline"
+    else:
+        text, model_or_err = await _gemini_summary(facts)
+        if text is None:
+            note = f"Gemini unavailable ({model_or_err})"
+        else:
+            parsed = _summary_sections(text)
+            if parsed is None:
+                note = "Gemini's draft did not follow the Standouts / Trends / Watch-outs structure"
+            else:
+                ungrounded = _summary_ungrounded(text, facts)
+                if ungrounded:
+                    note = "Gemini's draft quoted figures not in the stats pack (" + ", ".join(ungrounded[:4]) + ")"
+                elif _SUMMARY_ADVICE_RE.search(text):
+                    note = "Gemini's draft used advice or prediction language"
+                else:
+                    sections, model = parsed, model_or_err
+    source = "gemini" if sections else "rules"
+    if not sections:
+        sections = _rules_summary(pack)
+    body = {
+        "stats": pack,
+        "summary": {
+            "source": source,
+            "summary_mode": "gemini" if source == "gemini" else "rule-based",
+            "model": model,
+            "note": note,
+            "sections": sections,
+            "text": _summary_text(sections),
+            "facts": facts,
+            "cached": False,
+        },
+    }
+    _SUMMARY_TEXT_CACHE[cache_key] = (time.monotonic(), body)
+    return JSONResponse(body)

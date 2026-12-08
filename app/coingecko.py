@@ -155,6 +155,7 @@ def _normalize_pool(pool_obj: dict, source_path: str) -> dict:
         "buys": h24_txns.get("buys") if isinstance(h24_txns, dict) else None,
         "sells": h24_txns.get("sells") if isinstance(h24_txns, dict) else None,
     }
+    price_change = _attr(attributes, "price_change_percentage", {}) or {}
     name = _attr(attributes, "name", "n/a")
     address = _attr(attributes, "address", "n/a")
     relationships = pool_obj.get("relationships", {}) if isinstance(pool_obj, dict) else {}
@@ -170,6 +171,7 @@ def _normalize_pool(pool_obj: dict, source_path: str) -> dict:
         "age_hours": _age_hours_from_created_at(_attr(attributes, "pool_created_at")),
         "volume_24h_usd": _to_float(volume_usd.get("h24") if isinstance(volume_usd, dict) else None),
         "price_usd": _to_float(_attr(attributes, "base_token_price_usd")),
+        "price_change_24h_pct": _to_float(price_change.get("h24") if isinstance(price_change, dict) else None),
         "txns_24h": txns_24h,
         "source": source_path,
     }
