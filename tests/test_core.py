@@ -5,6 +5,7 @@ Covers the deterministic parts of the product: the risk scoring engine,
 the data-confidence / holder-signal rules, CoinGecko error classification
 and the Solana mint parser. Live APIs are never called.
 """
+import struct
 import sys
 import unittest
 from pathlib import Path
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.coingecko import CoinGeckoError  # noqa: E402
 from app.scoring import score_pool  # noqa: E402
+from app.solana import SolanaRPCError, parse_mint_account  # noqa: E402
 import app.main as main  # noqa: E402
 
 
@@ -85,6 +87,71 @@ class TestErrorClassification(unittest.TestCase):
         self.assertEqual(main._cg_upstream_error(CoinGeckoError("x", status=429)).status_code, 429)
         self.assertEqual(main._cg_upstream_error(CoinGeckoError("x", status=503)).status_code, 502)
         self.assertEqual(main._cg_upstream_error(CoinGeckoError("x")).status_code, 502)
+
+
+def _mint_bytes(mint_opt=1, freeze_opt=0, supply=1_000_000, decimals=6,
+                mint_key=None, freeze_key=None, length=82):
+    """Build a base SPL mint account (82 bytes) with the given fields."""
+    data = bytearray(length)
+    struct.pack_into("<I", data, 0, mint_opt)
+    data[4:36] = mint_key if mint_key is not None else bytes(32)
+    struct.pack_into("<Q", data, 36, supply)
+    data[44] = decimals
+    data[45] = 1  # is_initialized
+    struct.pack_into("<I", data, 46, freeze_opt)
+    data[50:82] = freeze_key if freeze_key is not None else bytes(32)
+    return bytes(data)
+
+
+class TestSolanaMintParser(unittest.TestCase):
+    def test_both_authorities_present(self):
+        # The all-zero pubkey base58-encodes to 32 '1' characters - an
+        # independently known value, so the offsets are really checked.
+        info = parse_mint_account(_mint_bytes(mint_opt=1, freeze_opt=1,
+                                              mint_key=bytes(32),
+                                              freeze_key=bytes([7] * 32)))
+        self.assertEqual(info["mint_authority"], "11111111111111111111111111111111")
+        self.assertIsNotNone(info["freeze_authority"])
+        self.assertNotEqual(info["freeze_authority"], info["mint_authority"])
+        self.assertEqual(info["supply_raw"], 1_000_000)
+        self.assertEqual(info["decimals"], 6)
+        self.assertEqual(info["supply"], 1.0)
+
+    def test_mint_authority_revoked(self):
+        # COption tag 0 means the authority is None even when the key
+        # bytes behind it are non-zero garbage.
+        info = parse_mint_account(_mint_bytes(mint_opt=0, freeze_opt=1,
+                                              mint_key=bytes([9] * 32),
+                                              freeze_key=bytes(32)))
+        self.assertIsNone(info["mint_authority"])
+        self.assertEqual(info["freeze_authority"], "11111111111111111111111111111111")
+
+    def test_freeze_authority_revoked(self):
+        info = parse_mint_account(_mint_bytes(mint_opt=1, freeze_opt=0,
+                                              freeze_key=bytes([9] * 32)))
+        self.assertIsNotNone(info["mint_authority"])
+        self.assertIsNone(info["freeze_authority"])
+
+    def test_short_account_data_rejected(self):
+        with self.assertRaises(SolanaRPCError):
+            parse_mint_account(b"")
+        with self.assertRaises(SolanaRPCError):
+            parse_mint_account(b"\x01" * 81)
+
+    def test_unexpected_coption_tag_treated_as_none(self):
+        # A tag other than 1 is not a valid COption discriminant; the
+        # parser must not crash or invent an authority from it.
+        info = parse_mint_account(_mint_bytes(mint_opt=2, freeze_opt=7))
+        self.assertIsNone(info["mint_authority"])
+        self.assertIsNone(info["freeze_authority"])
+
+    def test_token2022_extended_account_parses_base_layout(self):
+        # Token-2022 appends extensions after byte 82; the base fields
+        # must still parse from the front of a longer account.
+        info = parse_mint_account(_mint_bytes(mint_opt=0, freeze_opt=0, length=165))
+        self.assertIsNone(info["mint_authority"])
+        self.assertIsNone(info["freeze_authority"])
+        self.assertEqual(info["supply"], 1.0)
 
 
 class TestThinkingConfig(unittest.TestCase):
