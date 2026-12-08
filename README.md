@@ -3,7 +3,7 @@
 PoolScout is a Solana new-pool risk scout + token due-diligence agent, built
 on top of the CoinGecko API's onchain data (network: `solana`).
 **Live demo:** https://poolscout-fawn.vercel.app
-**Demo video (2:46):** https://www.youtube.com/watch?v=Er16WggCfZs
+**Demo video (3:01):** https://www.youtube.com/watch?v=mPiETz1_hK8
 **Development log:** see [HACKATHON_CHANGELOG.md](HACKATHON_CHANGELOG.md) — everything was built during the hackathon (1–16 Dec 2026); the project build started 5 Dec 2026.
 
 **Solana positioning:** market data comes from CoinGecko's onchain API
