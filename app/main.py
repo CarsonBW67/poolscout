@@ -887,6 +887,7 @@ thead th { background: rgba(255,255,255,0.35); }
 .agent-step-ok { background: var(--worth-dim); color: var(--worth); }
 .agent-step-unavailable { background: var(--avoid-dim); color: var(--avoid); }
 .agent-step-sample { background: rgba(232,178,61,0.18); color: var(--gold-ink); }
+.agent-step-fallback, .agent-step-partial { background: rgba(232,178,61,0.18); color: var(--gold-ink); }
 .agent-meta { font-size: 12px; margin-bottom: 10px; }
 .signals-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 @media (max-width: 760px) { .signals-grid { grid-template-columns: 1fr; } }
@@ -2025,10 +2026,11 @@ grid.className = 'memo-grid';
 // than a scalar {value, source} memo field, so the classic memo grid here
 // excludes it to keep this tab's display exactly as before.
 const memoFields = Object.fromEntries(Object.entries(data.memo).filter(([key]) => key !== 'pools'));
+const memoLabels = { liquidity_usd: 'Total Token Liquidity (All Pools)' };
 Object.entries(memoFields).forEach(([key, field]) => {
 const card = document.createElement('div');
 card.className = 'memo-card';
-const label = key.replace(/_/g, ' ');
+const label = memoLabels[key] || key.replace(/_/g, ' ');
 const value = fmtMemoValue(key, field.value);
 const isDesc = key === 'description';
 const isAddr = /address$/i.test(key) && typeof field.value === 'string';
@@ -2738,7 +2740,7 @@ observations.push('No strong signals in ' + metricLabel + ' across the selected 
 if (observations.length === 1) {
 observations.push('Remember: liquidity above is a current snapshot only, not a trend — CoinGecko’s OHLCV endpoint has no historical reserve data.');
 }
-list.innerHTML = observations.slice(0, 4).map(o => '<li>' + o + '</li>').join('');
+list.innerHTML = observations.slice(0, 4).map(o => '<li>' + escHtml(o) + '</li>').join('');
 }
 
 async function runTrendsAI() {
@@ -2928,7 +2930,7 @@ const DETAIL_STAT_FIELDS = [
   ['price_usd', 'Price'],
   ['market_cap_usd', 'Market cap'],
   ['fdv_usd', 'FDV'],
-  ['liquidity_usd', 'Liquidity'],
+  ['liquidity_usd', 'Total Token Liquidity (All Pools)'],
   ['volume_24h_usd', '24h Volume'],
   ['gt_score', 'GT Score'],
   ['pool_age_hours', 'Oldest pool age'],
@@ -3226,8 +3228,8 @@ function agentMarkdown(d, tokenName) {
 }
 function renderAgentReport(d) {
   const stepChips = (d.steps || []).map(st => {
-    const mark = st.status === 'ok' ? '✓' : (st.status === 'sample' ? '◐' : '✗');
-    return '<span class="agent-step agent-step-' + escHtml(st.status) + '">' + mark + ' ' + escHtml(st.tool) + '</span>';
+    const mark = st.status === 'ok' ? '✓' : ((st.status === 'sample' || st.status === 'fallback' || st.status === 'partial') ? '◐' : '✗');
+    return '<span class="agent-step agent-step-' + escHtml(st.status) + '" title="' + escHtml(st.detail || '') + '">' + mark + ' ' + escHtml(st.tool) + '</span>';
   }).join('');
   const sigCol = (title, items, cls) => '<div class="sig-col"><h5 class="' + cls + '">' + title + '</h5>' + (items && items.length ? '<ul>' + items.map(i => '<li>' + escHtml(i) + '</li>').join('') + '</ul>' : '<p class="muted">None observed.</p>') + '</div>';
   const conf = d.data_confidence || {};
@@ -4420,7 +4422,7 @@ def _build_signals(scored, memo, extras, holders_result, rpc_info=None):
         txns = scored.get("txns_24h") or {}
         buys, sells = txns.get("buys"), txns.get("sells")
         if liq is not None and liq >= 50000:
-            positive.append(f"Liquidity ${liq:,.0f} - above the $50,000 low-liquidity threshold")
+            positive.append(f"Main pool liquidity ${liq:,.0f} - above the $50,000 low-liquidity threshold")
         if age is not None and age >= 24:
             positive.append(f"Pool has been trading for {age / 24:.1f} days")
         if buys and sells:
@@ -4430,7 +4432,7 @@ def _build_signals(scored, memo, extras, holders_result, rpc_info=None):
             if 0.05 <= ratio <= 20:
                 positive.append(f"Volume/liquidity ratio {ratio:.2f}x - inside the normal band")
         if liq is None:
-            unknowns.append("Liquidity (reserve) - not reported by CoinGecko")
+            unknowns.append("Main pool liquidity (reserve) - not reported by CoinGecko")
         if age is None:
             unknowns.append("Pool age - unknown")
         if buys is None or sells is None:
@@ -4478,7 +4480,7 @@ def _build_signals(scored, memo, extras, holders_result, rpc_info=None):
         risk.append("Freeze authority is still held - holder balances can be frozen")
     if rpc_info is None and not mint_auth and not freeze_auth:
         unknowns.append("Mint / freeze authority - not reported in token info")
-    _txns = scored.get("txns_24h") or {}
+    _txns = (scored.get("txns_24h") or {}) if scored else {}
     _buy_sell_present = (
         True
         if (_txns.get("buys") is not None and _txns.get("sells") is not None)
@@ -4521,7 +4523,7 @@ def _rules_explain(facts: dict) -> str:
 
     obs = (
         f"{name} ({symbol}) scores {facts.get('score')} ({facts.get('verdict')}) on its main pool "
-        f"{facts.get('pool_name')}; price {_fmt_price(facts.get('price_usd'))}, liquidity {_fmt_money(facts.get('liquidity_usd'))}, "
+        f"{facts.get('pool_name')}; price {_fmt_price(facts.get('price_usd'))}, total token liquidity (all pools) {_fmt_money(facts.get('liquidity_usd'))}, "
         f"24h volume {_fmt_money(facts.get('volume_24h_usd'))}, 24h price change {facts.get('price_change_24h_pct')}%."
     )
     bd = facts.get("breakdown") or {}
@@ -4713,9 +4715,18 @@ async def _tool_top_holders(ctx: dict):
             {"available": True, "top10_share_pct": holders.get("top10_share_pct"), "holders_returned": len(holders.get("holders") or [])},
         )
     except Exception:
+        # The endpoint is optional: when the token overview already carries
+        # a holder distribution, _build_signals uses it in place of the
+        # top-holders list, so report that honestly as a fallback (a
+        # distinct status) rather than as an unexplained failure.
+        if (ctx.get("extras") or {}).get("holders_distribution"):
+            return (
+                {"tool": "get_top_holders", "status": "fallback", "detail": "Optional endpoint unavailable — overview holder distribution used as fallback."},
+                {"available": False, "reason": "endpoint unavailable for this token or plan; the overview holder distribution is used instead", "fallback": "overview holder distribution"},
+            )
         return (
             {"tool": "get_top_holders", "status": "unavailable", "detail": "Not available for this token or plan"},
-            {"available": False, "reason": "endpoint unavailable for this token or plan; the overview holder distribution is used instead"},
+            {"available": False, "reason": "endpoint unavailable for this token or plan, and no overview holder distribution is available either"},
         )
 
 
@@ -4812,6 +4823,8 @@ def _agent_facts(ctx: dict) -> dict:
         "breakdown": scored.get("breakdown") if scored else None,
         "price_usd": _memo_value(memo, "price_usd"),
         "liquidity_usd": _memo_value(memo, "liquidity_usd"),
+        "liquidity_scope": "total token liquidity across all pools (CoinGecko total_reserve_in_usd)",
+        "main_pool_liquidity_usd": scored.get("liquidity_usd") if scored else None,
         "volume_24h_usd": _memo_value(memo, "volume_24h_usd"),
         "gt_score": _memo_value(memo, "gt_score"),
         "price_change_24h_pct": ctx["change_pct"],
@@ -4856,11 +4869,16 @@ async def _agent_pipeline(ctx: dict) -> JSONResponse:
     """Deterministic pipeline: fixed order, but the independent data
     collectors (top holders, Solana RPC mint read, OHLCV) run in parallel
     via asyncio.gather instead of one after another."""
-    step, _ = await _tool_overview(ctx)
-    ctx["steps"].append(step)
-    if ctx["top_pool"]:
-        ctx["scored"] = score_pool(ctx["top_pool"])
-        ctx["steps"].append({"tool": "score_pool (risk engine)", "status": "ok", "detail": f"Main pool {ctx['top_pool'].get('name')}"})
+    if ctx["memo"] is None:
+        step, _ = await _tool_overview(ctx)
+        ctx["steps"].append(step)
+        if ctx["top_pool"]:
+            ctx["scored"] = score_pool(ctx["top_pool"])
+            ctx["steps"].append({"tool": "score_pool (risk engine)", "status": "ok", "detail": f"Main pool {ctx['top_pool'].get('name')}"})
+    # else: the function-calling attempt already fetched the overview into
+    # this shared ctx - reuse it instead of spending the remaining budget
+    # on the same CoinGecko calls again (calculate_risk_signals below
+    # scores the main pool if that has not happened yet).
     batch = await asyncio.gather(_tool_top_holders(ctx), _tool_mint_authorities(ctx), _tool_pool_ohlcv(ctx, "24H"))
     for step, _result in batch:
         ctx["steps"].append(step)
@@ -5043,6 +5061,33 @@ async def _agent_fc(ctx: dict) -> JSONResponse:
     return _agent_response(ctx, final_text, "gemini", "function-calling")
 
 
+async def _agent_partial_response(ctx: dict) -> JSONResponse:
+    """Build the report from whatever the shared ctx had already gathered
+    when the request's time budget ran out mid-pipeline. The report is
+    labelled partial in its step trace and at the top of its summary text,
+    and anything that was not collected still surfaces under Unknowns via
+    the normal signal rules - it is never silently presented as complete."""
+    if ctx.get("memo") is None:
+        return JSONResponse(
+            {"error": "The research agent used up its time budget before any token data could be collected. Please try again."},
+            status_code=504,
+        )
+    if ctx["signals"] is None:
+        # Pure Python over data already sitting in ctx (no I/O), so it is
+        # safe to run after the deadline instead of leaving the report
+        # without the risk engine's output.
+        await _tool_risk_signals(ctx)
+    ctx["steps"].append(
+        {"tool": "generate_explanation (partial report)", "status": "partial", "detail": "Time budget reached - partial report returned with the data collected so far"}
+    )
+    note = (
+        "Partial report: the agent's time budget was reached before the investigation finished, "
+        "so this report is based only on the data collected before the deadline - treat the "
+        "Unknowns list as incomplete.\n"
+    )
+    return _agent_response(ctx, note + _rules_explain(_agent_facts(ctx)), "rules", "pipeline-partial")
+
+
 async def _run_agent(payload: dict) -> JSONResponse:
     address = str((payload or {}).get("token_address") or "").strip()
     if not address:
@@ -5052,30 +5097,38 @@ async def _run_agent(payload: dict) -> JSONResponse:
         status_code=404,
     )
     # One global deadline for the whole request (the Vercel function limit
-    # is 60s): the FC loop gets at most 35s and always leaves room for the
-    # pipeline, and the pipeline skips its Gemini call when the deadline is
-    # close so the request can never overrun.
+    # is 60s): the FC loop gets at most 35s, and the deterministic pipeline
+    # then gets only the time remaining up to the same started+52s deadline,
+    # enforced with asyncio.wait_for around the WHOLE pipeline - its data
+    # collection included, not just its final Gemini call. If that budget
+    # runs out mid-pipeline, whatever has already been gathered is returned
+    # as a clearly labelled partial report instead of overrunning the
+    # function limit. Both attempts share one ctx, so data the FC loop
+    # already fetched (e.g. the token overview) is reused, not re-fetched.
     started = time.monotonic()
+    deadline = started + 52
+    ctx = _agent_ctx(address)
+    ctx["deadline"] = deadline
     fc_error = None
     if os.environ.get("GEMINI_API_KEY"):
         try:
-            return await asyncio.wait_for(_agent_fc(_agent_ctx(address)), timeout=35)
+            return await asyncio.wait_for(_agent_fc(ctx), timeout=35)
         except _AgentNotFound:
             return not_found
         except asyncio.TimeoutError:
             fc_error = "function-calling loop exceeded its 35s budget"
         except _FCUnavailable as exc:
             fc_error = str(exc)[:220]
-    ctx = _agent_ctx(address)
-    ctx["deadline"] = started + 52
     if fc_error:
         ctx["steps"].append(
             {"tool": "agent_planning (Gemini function calling)", "status": "unavailable", "detail": f"Loop unavailable ({fc_error}) - deterministic pipeline used"}
         )
     try:
-        return await _agent_pipeline(ctx)
+        return await asyncio.wait_for(_agent_pipeline(ctx), timeout=max(deadline - time.monotonic(), 0.05))
     except _AgentNotFound:
         return not_found
+    except asyncio.TimeoutError:
+        return await _agent_partial_response(ctx)
 
 
 # ---------------------------------------------------------------------------
