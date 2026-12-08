@@ -951,12 +951,13 @@ html { scrollbar-gutter: stable; }
 .f-label { font-weight: 700; font-size: 14px; margin-bottom: 10px; }
 .f-row { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
 /* v3.1: Filters panel chips - one glass material (same recipe as .filters-btn / nav.tabs glass controls); base size/typography kept from the pre-v3.1 rule */
-.f-chip, .f-chip.quick { border: 1px solid var(--glass-border); background: var(--glass-bg); -webkit-backdrop-filter: blur(12px) saturate(1.6); backdrop-filter: blur(12px) saturate(1.6); color: var(--text); padding: 9px 16px; border-radius: 999px; font-weight: 700; font-size: 13.5px; cursor: pointer; transition: background 0.15s ease, color 0.15s ease; box-shadow: inset 0 1px 0 rgba(255,255,255,0.55), 0 2px 10px rgba(20,16,8,0.07); }
+/* v3.2: Filters panel buttons are red frosted glass (user direction) */
+.f-chip, .f-chip.quick { border: 1px solid rgba(248,113,113,0.5); background: linear-gradient(135deg, rgba(254,226,226,0.72), rgba(254,202,202,0.42)); -webkit-backdrop-filter: blur(12px) saturate(1.6); backdrop-filter: blur(12px) saturate(1.6); color: #991b1b; padding: 9px 16px; border-radius: 999px; font-weight: 700; font-size: 13.5px; cursor: pointer; transition: background 0.15s ease, color 0.15s ease; box-shadow: inset 0 1px 0 rgba(255,255,255,0.55), 0 2px 10px rgba(20,16,8,0.07); }
 @media (hover:hover) {
-.f-chip:hover { background: linear-gradient(135deg, rgba(255,255,255,0.86), rgba(255,255,255,0.5)); box-shadow: inset 0 1px 0 rgba(255,255,255,0.55), 0 2px 10px rgba(20,16,8,0.07); }
-.f-chip.on:hover { background: linear-gradient(135deg, rgba(163,230,53,0.54), rgba(132,204,22,0.32)); }
+.f-chip:hover { background: linear-gradient(135deg, rgba(254,202,202,0.85), rgba(252,165,165,0.5)); box-shadow: inset 0 1px 0 rgba(255,255,255,0.55), 0 2px 10px rgba(20,16,8,0.07); }
+.f-chip.on:hover { background: linear-gradient(135deg, rgba(248,113,113,0.68), rgba(239,68,68,0.5)); }
 }
-.f-chip.on, .f-chip.quick.on { color: #2f5d06; border-color: var(--glass-border); background: linear-gradient(135deg, rgba(163,230,53,0.54), rgba(132,204,22,0.32)); -webkit-backdrop-filter: blur(12px) saturate(1.6); backdrop-filter: blur(12px) saturate(1.6); box-shadow: inset 0 1px 0 rgba(255,255,255,0.55), 0 2px 10px rgba(20,16,8,0.07); }
+.f-chip.on, .f-chip.quick.on { color: #7f1d1d; border-color: rgba(220,38,38,0.55); background: linear-gradient(135deg, rgba(248,113,113,0.6), rgba(239,68,68,0.42)); -webkit-backdrop-filter: blur(12px) saturate(1.6); backdrop-filter: blur(12px) saturate(1.6); box-shadow: inset 0 1px 0 rgba(255,255,255,0.55), 0 2px 10px rgba(20,16,8,0.07); }
 /* press = the site's neutral inset shadow (same as global button:active); no outline, no blue */
 .f-chip:active, .f-chip.on:active, .f-chip.quick.on:active { outline: none; box-shadow: inset 0 2px 6px rgba(31,27,16,0.18); }
 .f-period { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
@@ -966,6 +967,10 @@ html { scrollbar-gutter: stable; }
 .filters-actions { position: sticky; bottom: 0; display: grid; grid-template-columns: 1fr 1.3fr; gap: 16px; padding: 18px 0 22px; margin-top: 18px; background: linear-gradient(180deg, rgba(255,255,255,0), rgba(255,255,255,0.94) 32%); }
 .btn-ghost { padding: 13px; border-radius: 12px; border: 1.5px solid rgba(20,16,8,0.18); background: rgba(255,255,255,0.85); font-weight: 700; font-size: 15px; cursor: pointer; color: var(--text); }
 .btn-apply { padding: 13px; border-radius: 12px; border: 0; background: linear-gradient(180deg, #2fa52f, #1f8a1f); color: #fff; font-weight: 800; font-size: 15px; cursor: pointer; box-shadow: 0 8px 20px rgba(31,138,31,0.3), inset 0 1px 0 rgba(255,255,255,0.35); }
+/* v3.2: inside the Filters panel, Reset / Apply / close are red too (scoped - .btn-ghost is shared with other modals) */
+.filters-actions .btn-ghost { border-color: rgba(248,113,113,0.55); background: rgba(254,226,226,0.7); color: #991b1b; }
+.filters-actions .btn-apply { background: linear-gradient(180deg, #e05252, #c62828); box-shadow: 0 8px 20px rgba(198,40,40,0.3), inset 0 1px 0 rgba(255,255,255,0.35); }
+.filters-card .modal-x { color: #b91c1c; }
 .btn-danger { padding: 11px 18px; border-radius: 12px; border: 0; background: linear-gradient(135deg, rgba(255,36,36,0.92), rgba(200,0,40,0.9)); color: #fff; font-weight: 800; cursor: pointer; box-shadow: 0 8px 20px rgba(230,0,40,0.3); }
 .confirm-card { width: min(440px, 100%); padding: 24px 24px 20px; }
 .confirm-card h3 { margin: 0 0 8px; font-size: 19px; }
