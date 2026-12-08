@@ -4456,11 +4456,11 @@ def _summary_rankings(feed: list[dict]) -> dict:
 
     pools = list(feed)
     return {
-        "gainer": sorted([p for p in pools if (val(p, "price_change_24h_pct") or 0) > 0], key=lambda p: -val(p, "price_change_24h_pct")),
-        "decliner": sorted([p for p in pools if (val(p, "price_change_24h_pct") or 0) < 0], key=lambda p: val(p, "price_change_24h_pct")),
-        "volume": sorted([p for p in pools if (val(p, "volume_24h_usd") or 0) > 0], key=lambda p: -val(p, "volume_24h_usd")),
-        "liquidity": sorted([p for p in pools if (val(p, "liquidity_usd") or 0) > 0], key=lambda p: -val(p, "liquidity_usd")),
-        "score": sorted([p for p in pools if val(p, "score") is not None], key=lambda p: -val(p, "score")),
+        "gainer": sorted([p for p in pools if (val(p, "price_change_24h_pct") or 0) > 0], key=lambda p: -val(p, "price_change_24h_pct"))[:10],
+        "decliner": sorted([p for p in pools if (val(p, "price_change_24h_pct") or 0) < 0], key=lambda p: val(p, "price_change_24h_pct"))[:10],
+        "volume": sorted([p for p in pools if (val(p, "volume_24h_usd") or 0) > 0], key=lambda p: -val(p, "volume_24h_usd"))[:10],
+        "liquidity": sorted([p for p in pools if (val(p, "liquidity_usd") or 0) > 0], key=lambda p: -val(p, "liquidity_usd"))[:10],
+        "score": sorted([p for p in pools if val(p, "score") is not None], key=lambda p: -val(p, "score"))[:10],
     }
 
 
