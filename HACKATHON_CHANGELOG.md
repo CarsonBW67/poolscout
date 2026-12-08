@@ -180,3 +180,75 @@ to verify against the git history of this repository.
 - Design and specification for this round by AWS Quick; implementation
   integrated and verified locally (unit tests + real-browser checks at
   1280px and 360/390/430px) before deployment.
+
+## 2026-12-08 — v3: glass UI, unified Filters panel, 50-pool feed, price-move Drivers
+
+- **Glass + cursor light:** panels, tables, cards, dialogs and the
+  right-edge buttons share one frosted-glass style set; a subtle light
+  highlight follows the mouse (transform/opacity only, off on touch,
+  coarse pointers and reduced-motion).
+- **One Filters panel on every coin list** (Scout, Trends, Share,
+  Summary), modelled on CoinGecko's own Filters panel: Quick Filters
+  chips (On the Move, Blue Chips, Growing Projects, Active Small Caps,
+  Recent Breakouts — all computed from real pool fields), then Market
+  Cap, 24h Volume, Price Changes (1h/6h/24h), Liquidity, FDV and Market
+  Cap / FDV bands, each with Custom min/max, plus the risk-verdict
+  section and Sort by. The old per-page verdict chips and sort dropdowns
+  are gone; All / Imported / Liked stays as a simple per-page switch,
+  and active filters show as removable chips. The pool normaliser now
+  carries `market_cap_usd`, `fdv_usd`, 1h/6h price changes and 1h/6h
+  volume (market cap is null for unverified tokens — those are banded
+  by FDV, and the panel says so).
+- **Import bar pinned to the top of the site** (sticky dock above the
+  tabs), so every page can import; feedback shows in the bar, as a
+  toast and in the page status line.
+- **50-pool feed + pagination:** the Scout feed merges new_pools and
+  trending_pools pages in parallel, interleaved and de-duplicated, up
+  to 50 pools, cached 60s and shared by Scout, Summary and
+  Trends-explain. Scout and Summary are paginated with a per-page
+  setting (10/25/50/100 presets or custom, remembered).
+- **Timestamps:** every AI output (Research Agent, Trends, Share,
+  Summary) carries `generated_at` to the second and shows "Generated
+  HH:MM:SS" in the viewer's local time; cached results keep their
+  original time.
+- **Share page:** new comparison charts for 24h volume, price change,
+  market cap, FDV, liquidity and Scout score alongside the pie and
+  multiples; a Charts picker chooses which are shown (default: pie +
+  multiples, remembered); one tooltip follows the mouse on every chart
+  (name, colour, value); chart cards show only title + statistics.
+- **Right-edge function buttons:** frosted-glass squares stacked from
+  the bottom-right (name on hover). "Clear stored data" wipes imports,
+  likes, saved AI results and settings only after a centred
+  confirmation that lists exactly what will be removed. "AI results"
+  opens the overview panel.
+- **AI results store + panel:** every AI output is saved locally
+  (newest first, up to 100) with page, coins, timestamp and a Markdown
+  copy; the panel slides in over the right half of the screen while a
+  frosted overlay fades over the left; results can be ticked (or
+  Select all) and downloaded as one `.md` file. Existing localStorage
+  keys for imports and likes are unchanged.
+- **Summary fixes:** the Top outstanding / My picks toggle no longer
+  makes the page jump (table stays mounted, fixed-height mode panel,
+  fixed column widths, late responses ignored, stable scrollbar
+  gutter; a stale brief is dimmed and marked instead of hidden). Top N
+  is selectable — 10 / 20 / 50 or custom (server caps at 50, rejects
+  non-integers); OHLCV trends load for the first 10 coins only, the
+  rest show "not loaded" rather than "no history". Summary coins get
+  the homepage-style All / Imported / Liked + Filters treatment and a
+  Like heart in the coin cell, sharing the Scout likes store.
+- **Summary AI explains price moves (Drivers):** for coins that moved
+  ≥ 5% in 24h (up to 3 per brief), the agent investigates with three
+  CoinGecko evidence tools — Coin Insights (`/insights`), category
+  movements (token `gt_category_ids` against `/onchain/categories`),
+  and new-pool activity around the token — choosing coins and tools
+  itself via function calling, with a deterministic pipeline as
+  fallback. The Drivers paragraph must hedge every causal claim
+  ("likely", "consistent with", …) or it is replaced by labelled
+  rule-based inferences. Also: stricter percentage grounding (a %
+  figure now needs % evidence — "980 buys" no longer grounds a
+  percentage) and the same grounding/advice verification now covers
+  the Trends and Share AI text.
+- 14 new offline tests in `tests/test_v3.py` (31 total, all passing).
+- Design and specification for this round by AWS Quick; implementation
+  integrated and verified locally (unit tests, JS syntax check,
+  SAMPLE-mode server smoke test) before deployment.
