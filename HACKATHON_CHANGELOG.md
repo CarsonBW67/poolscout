@@ -279,3 +279,15 @@ to verify against the git history of this repository.
 - Specification by AWS Quick; integrated and verified locally
   (31/31 tests, headless-browser checks of the chip material and the
   sort behaviour in both directions) before deployment.
+
+## 2026-12-08 — v3.2: Filters panel buttons turn red
+
+- At the user's direction, every button inside the Filters panel is
+  now red frosted glass: the option chips (light red glass, dark-red
+  text; the selected state is a stronger red in the same material),
+  Reset (light red glass, scoped so the shared ghost-button style used
+  by other modals is untouched), Apply Filter (red gradient, white
+  text) and the panel's close button. The glass recipe (blur, border,
+  highlight) from v3.1 is unchanged — only the colour changed.
+  Verified locally (31/31 tests; computed styles checked headlessly)
+  before deployment.
