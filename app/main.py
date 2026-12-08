@@ -950,10 +950,15 @@ html { scrollbar-gutter: stable; }
 .f-sec { margin: 18px 0 0; }
 .f-label { font-weight: 700; font-size: 14px; margin-bottom: 10px; }
 .f-row { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
-.f-chip { border: 1px solid transparent; background: rgba(20,16,8,0.05); color: var(--text); padding: 9px 16px; border-radius: 999px; font-weight: 700; font-size: 13.5px; cursor: pointer; transition: background 0.15s ease, color 0.15s ease; }
-.f-chip:hover { background: rgba(20,16,8,0.09); }
-.f-chip.quick { background: rgba(255,255,255,0.75); box-shadow: 0 2px 10px rgba(20,16,8,0.07); }
-.f-chip.on, .f-chip.quick.on { background: rgba(132,204,22,0.32); color: #2f5d06; border-color: rgba(101,163,13,0.38); }
+/* v3.1: Filters panel chips - one glass material (same recipe as .filters-btn / nav.tabs glass controls); base size/typography kept from the pre-v3.1 rule */
+.f-chip, .f-chip.quick { border: 1px solid var(--glass-border); background: var(--glass-bg); -webkit-backdrop-filter: blur(12px) saturate(1.6); backdrop-filter: blur(12px) saturate(1.6); color: var(--text); padding: 9px 16px; border-radius: 999px; font-weight: 700; font-size: 13.5px; cursor: pointer; transition: background 0.15s ease, color 0.15s ease; box-shadow: inset 0 1px 0 rgba(255,255,255,0.55), 0 2px 10px rgba(20,16,8,0.07); }
+@media (hover:hover) {
+.f-chip:hover { background: linear-gradient(135deg, rgba(255,255,255,0.86), rgba(255,255,255,0.5)); box-shadow: inset 0 1px 0 rgba(255,255,255,0.55), 0 2px 10px rgba(20,16,8,0.07); }
+.f-chip.on:hover { background: linear-gradient(135deg, rgba(163,230,53,0.54), rgba(132,204,22,0.32)); }
+}
+.f-chip.on, .f-chip.quick.on { color: #2f5d06; border-color: var(--glass-border); background: linear-gradient(135deg, rgba(163,230,53,0.54), rgba(132,204,22,0.32)); -webkit-backdrop-filter: blur(12px) saturate(1.6); backdrop-filter: blur(12px) saturate(1.6); box-shadow: inset 0 1px 0 rgba(255,255,255,0.55), 0 2px 10px rgba(20,16,8,0.07); }
+/* press = the site's neutral inset shadow (same as global button:active); no outline, no blue */
+.f-chip:active, .f-chip.on:active, .f-chip.quick.on:active { outline: none; box-shadow: inset 0 2px 6px rgba(31,27,16,0.18); }
 .f-period { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
 .f-custom { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; font-size: 12.5px; font-weight: 600; }
 .f-custom input { width: 150px; margin-left: 4px; padding: 8px 12px; border-radius: 10px; font-size: 13px; }
@@ -1358,7 +1363,7 @@ body.no-scroll { overflow: hidden; }
 <div class="detail-pools-header"><span class="label">Pools for this token</span></div>
 <table>
 <thead>
-<tr><th>Pool</th><th>Liquidity</th><th>24h Volume</th><th>Price</th><th>Age</th></tr>
+<tr><th>Pool</th><th class="sortable" id="dsort-th-liquidity" aria-sort="none" onclick="sortDetailPools('liquidity')">Liquidity <span class="sort-icon" id="dsort-icon-liquidity"></span></th><th class="sortable" id="dsort-th-volume" aria-sort="none" onclick="sortDetailPools('volume')">24h Volume <span class="sort-icon" id="dsort-icon-volume"></span></th><th class="sortable" id="dsort-th-price" aria-sort="none" onclick="sortDetailPools('price')">Price <span class="sort-icon" id="dsort-icon-price"></span></th><th class="sortable" id="dsort-th-change" aria-sort="none" onclick="sortDetailPools('change')">24h % <span class="sort-icon" id="dsort-icon-change"></span></th><th class="sortable" id="dsort-th-age" aria-sort="none" onclick="sortDetailPools('age')">Age <span class="sort-icon" id="dsort-icon-age"></span></th></tr>
 </thead>
 <tbody id="detail-pools-body"></tbody>
 </table>
@@ -2981,7 +2986,8 @@ async function loadTokenDetail(tokenAddress) {
   document.getElementById('detail-copy-btn').setAttribute('data-copy', tokenAddress);
   document.getElementById('detail-scout-risk-card').style.display = 'none';
   document.getElementById('detail-scout-risk-card').innerHTML = '';
-  document.getElementById('detail-pools-body').innerHTML = '<tr class="skeleton-row"><td colspan="5"><div class="skeleton-bar"></div></td></tr>';
+  resetDetailPools(tokenAddress);
+  document.getElementById('detail-pools-body').innerHTML = '<tr class="skeleton-row"><td colspan="6"><div class="skeleton-bar"></div></td></tr>';
   document.getElementById('detail-chart-status').textContent = 'Loading…';
   renderDetailChartEmpty();
   renderDetailStatSkeleton();
@@ -2991,7 +2997,7 @@ async function loadTokenDetail(tokenAddress) {
     if (data.error) {
       document.getElementById('detail-error').textContent = data.error;
       document.getElementById('detail-stat-grid').innerHTML = '';
-      document.getElementById('detail-pools-body').innerHTML = '<tr class="empty-row"><td colspan="5" class="empty-state">No pools found for this token.</td></tr>';
+      document.getElementById('detail-pools-body').innerHTML = '<tr class="empty-row"><td colspan="6" class="empty-state">No pools found for this token.</td></tr>';
       document.getElementById('detail-chart-status').textContent = '';
       return;
     }
@@ -3077,24 +3083,64 @@ function animateDetailStatCards(memo) {
   });
 }
 
-function renderDetailPoolsTable(pools) {
-  (pools || []).forEach(p => { if (p && p.address) trendsExtraPools.set(p.address, { address: p.address, name: p.name, liquidity_usd: p.liquidity_usd }); });
-  const mainPool = (pools || []).reduce((best, p) => (p && (best === null || (p.liquidity_usd || 0) > (best.liquidity_usd || 0)) ? p : best), null);
-  detailMainPoolAddress = mainPool ? mainPool.address : null;
+// ---------- v3.1: token detail "Pools for this token" - client-side sorting ----------
+// Same interaction as the Scout table (sortScout / updateSortIndicators): the first
+// click on a header sorts descending, the next click flips direction, and the
+// active column shows a gold triangle. Sorting runs over the pools already loaded
+// for this token (no refetch) and reuses sortPools/getSortValue, so missing values
+// always go last. No field = the API's default ranking. State is in memory only
+// (no new localStorage key). The chart range buttons never re-render this table,
+// so the chosen order survives them; it resets when a different token is opened.
+const DETAIL_POOL_SORT_FIELDS = ['liquidity', 'volume', 'price', 'change', 'age'];
+let detailPoolsData = null;
+let detailPoolsSort = { field: '', dir: -1 };
+let detailPoolsToken = null;
+function resetDetailPools(tokenAddress) {
+  if (tokenAddress !== detailPoolsToken) detailPoolsSort = { field: '', dir: -1 };
+  detailPoolsToken = tokenAddress;
+  detailPoolsData = null;
+  updateDetailPoolSortIndicators();
+}
+function updateDetailPoolSortIndicators() {
+  DETAIL_POOL_SORT_FIELDS.forEach(f => {
+    const on = detailPoolsSort.field === f;
+    const icon = document.getElementById('dsort-icon-' + f);
+    if (icon) icon.textContent = on ? (detailPoolsSort.dir === 1 ? '▲' : '▼') : '';
+    const th = document.getElementById('dsort-th-' + f);
+    if (th) th.setAttribute('aria-sort', on ? (detailPoolsSort.dir === 1 ? 'ascending' : 'descending') : 'none');
+  });
+}
+function sortDetailPools(field) {
+  if (DETAIL_POOL_SORT_FIELDS.indexOf(field) === -1) return;
+  if (detailPoolsSort.field === field) detailPoolsSort.dir *= -1;
+  else detailPoolsSort = { field: field, dir: -1 };
+  renderDetailPoolsRows();
+}
+function renderDetailPoolsRows() {
+  updateDetailPoolSortIndicators();
   const body = document.getElementById('detail-pools-body');
-  if (!pools || pools.length === 0) {
-    body.innerHTML = '<tr class="empty-row"><td colspan="5" class="empty-state">No pools found for this token.</td></tr>';
+  if (!body || detailPoolsData === null) return; // still loading: keep the skeleton row
+  if (detailPoolsData.length === 0) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="6" class="empty-state">No pools found for this token.</td></tr>';
     return;
   }
-  body.innerHTML = pools.map(p => `
+  body.innerHTML = sortPools(detailPoolsData, detailPoolsSort).map(p => `
 <tr>
 <td data-label="Pool"><strong>${escHtml(p.name)}</strong><div class="addr-row"><span class="addr-text">${escHtml(p.address)}</span><button class="copy-btn" type="button" data-copy="${escHtml(p.address)}" onclick="copyAddress(this)" title="Copy address">⧉</button></div></td>
 <td data-label="Liquidity">${fmtUsd(p.liquidity_usd)}</td>
 <td data-label="24h Volume">${fmtUsd(p.volume_24h_usd)}</td>
 <td data-label="Price">${fmtMemoValue('price_usd', p.price_usd)}</td>
+<td data-label="24h %">${fmtPctCell(p.price_change_24h_pct)}</td>
 <td data-label="Age">${fmtHours(p.age_hours)}</td>
 </tr>
 `).join('');
+}
+function renderDetailPoolsTable(pools) {
+  (pools || []).forEach(p => { if (p && p.address) trendsExtraPools.set(p.address, { address: p.address, name: p.name, liquidity_usd: p.liquidity_usd }); });
+  const mainPool = (pools || []).reduce((best, p) => (p && (best === null || (p.liquidity_usd || 0) > (best.liquidity_usd || 0)) ? p : best), null);
+  detailMainPoolAddress = mainPool ? mainPool.address : null;
+  detailPoolsData = (pools || []).filter(p => p); // API order = default ranking
+  renderDetailPoolsRows();
 }
 
 
