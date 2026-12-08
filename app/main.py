@@ -757,7 +757,8 @@ html, body { overflow-x: hidden; }
 body { max-width: 100vw; }
 button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 button:focus { outline: none; }
-button:active, button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+button:active { outline: none; box-shadow: inset 0 2px 6px rgba(31, 41, 55, 0.18); }
+button:focus-visible { outline: 2px solid rgba(107, 114, 128, 0.65); outline-offset: 2px; }
 @media (hover: none) {
 button.primary:hover, .ai-run-btn:hover, .hero-stat:hover, .like-btn:hover { transform: none; }
 }
