@@ -252,3 +252,30 @@ to verify against the git history of this repository.
 - Design and specification for this round by AWS Quick; implementation
   integrated and verified locally (unit tests, JS syntax check,
   SAMPLE-mode server smoke test) before deployment.
+- The blue button press outline added in the v2 round was removed the
+  same evening at the user's direction: press feedback is now a
+  neutral inset shadow, and the keyboard focus ring is grey.
+
+## 2026-12-08 — v3.1 polish: Filters chip material, detail-pool sorting
+
+- **Filters panel chips unified to the site glass material:** every
+  option chip in the Filters panel (Quick Filters, band chips, Custom,
+  sort options) now uses the same frosted-glass recipe as the site's
+  other glass controls (glass gradient, blur 12px + saturate, glass
+  border, top highlight, soft shadow); the selected state keeps its
+  lime tint in the same material, and press feedback is the neutral
+  inset shadow (no outline, no blue). Chip size and typography are
+  unchanged.
+- **"Pools for this token" is sortable** on the token detail view with
+  the same interaction as the Scout table: clickable headers
+  (Liquidity, 24h Volume, Price, 24h %, Age), first click descending,
+  second click flips, gold direction triangle and `aria-sort`; a new
+  24h % column was added so price-change sorting has something to
+  sort (the field was already in the pool data). Sorting is
+  client-side over the pools already loaded (no refetch, no new
+  localStorage key), missing values sort last, the default order is
+  the API ranking, and the chosen order survives the chart-range
+  buttons and resets when a different token is opened.
+- Specification by AWS Quick; integrated and verified locally
+  (31/31 tests, headless-browser checks of the chip material and the
+  sort behaviour in both directions) before deployment.
