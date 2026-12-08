@@ -154,3 +154,29 @@ to verify against the git history of this repository.
   external token data (names, descriptions, sources) is now escaped,
   and a stdlib unittest suite (tests/test_core.py, 11 tests) covers
   scoring, signal rules, error classification and model config.
+
+## 2026-12-08 — AI Summary tab + UX optimization round
+
+- New **Summary** tab and `POST /api/summary`: server-computed stats pack
+  over the 10 most outstanding feed coins (round-robin over biggest 24h
+  gainers/decliners, highest 24h volume, highest liquidity, highest Scout
+  score; each pick labelled with why), or a custom selection reusing the
+  Trends/Share picker with All / Imported / Liked filters. Gemini writes
+  Standouts / Trends / Watch-outs from the pack's figures only; drafts are
+  verified (structure, figure grounding, no advice language) and replaced
+  by a labelled rule-based summary on any failure. 6 new offline tests
+  (17 total, all passing).
+- Mobile layout tightened (smaller page padding, denser cards, 3-column
+  hero stats); the tab bar is now a sticky frosted bar whose five tabs fit
+  fully at 360px — the Share tab is no longer clipped.
+- Header recomposed: the three stat cards and the CoinGecko source line
+  now sit in one frosted panel on the right instead of a lone pill in an
+  empty row.
+- Buttons share one click feedback: a 2px blue (#2563eb) rectangular
+  outline on press / keyboard focus; sticky hover lift/glow removed on
+  touch devices.
+- Fixed a stray `</div>` after the Trends section that pushed Share and
+  the token detail view outside the centred page column.
+- Design and specification for this round by AWS Quick; implementation
+  integrated and verified locally (unit tests + real-browser checks at
+  1280px and 360/390/430px) before deployment.

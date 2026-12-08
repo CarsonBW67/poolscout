@@ -11,7 +11,7 @@ on top of the CoinGecko API's onchain data (network: `solana`).
 verified **directly against Solana RPC** (`getAccountInfo` on the mint
 account) — see "How Solana is used".
 
-It has four views, plus a per-token detail page:
+It has five views, plus a per-token detail page:
 - **Scout** — pulls new and trending Solana pools from CoinGecko, scores
 each one against a transparent set of risk rules, and shows a daily brief
 with the exact reasons for every score. Verdicts describe observed risk
@@ -33,6 +33,16 @@ be toggled off, plus a multiples bar chart where the smallest selected
 coin counts as 100% and hovering shows exact figures. A frosted-glass
 switch flips the metric between market share (liquidity) and value
 (price), and an AI investigation button summarises the comparison.
+- **Summary** — an AI summary over the 10 most outstanding coins in the
+current Scout feed (server-ranked from a computed stats pack: biggest 24h
+gainers and decliners, highest 24h volume, highest liquidity, highest
+Scout score), each shown with a "why it was picked" chip. "My picks"
+reuses the Trends/Share checkbox picker (All / Imported / Liked filters,
+same saved likes and imports, max 10). A compact stats table comes first
+(price, 24h change, 24h volume, liquidity, age, Scout score/verdict, 24H
+and 7D OHLCV trend direction); "Generate AI summary" then writes
+Standouts / Trends / Watch-outs from those figures only, labelled as
+Gemini-written or rule-based.
 Every number on screen is either a live CoinGecko API response or, when no
 live data is available, built-in **SAMPLE** data clearly labelled with a
 banner: "SAMPLE DATA — add a CoinGecko API key for live data".
@@ -165,6 +175,25 @@ parallel — and the summary falls back further to a clearly labelled
 rule-based text when Gemini cannot be reached. Set `GEMINI_API_KEY` in
 the environment to enable the AI agent.
 
+## AI Summary
+
+`POST /api/summary` powers the Summary tab. The server first computes a
+stats pack — the top 10 outstanding feed coins (round-robin over the
+biggest 24h gainers/decliners, highest 24h volume, highest liquidity and
+highest Scout score), or a custom selection sent as
+`{selection, addresses?, pools?, ai}` — including per-coin 24H and 7D
+OHLCV trend direction and momentum, set-level aggregates and risk signals.
+Only then may Gemini write the Standouts / Trends / Watch-outs prose, and
+only from the pack's formatted figures: the draft is checked for the
+three sections, for any figure not present in the pack, and for advice
+or prediction language, and is replaced by a deterministic rule-based
+summary from the same pack when any check fails or Gemini is unavailable.
+Every response labels its mode (`summary_mode`: `gemini` or `rule-based`)
+and includes the facts object the prose was written from. A fresh default
+summary costs about 22 CoinGecko calls (feed + 2 OHLCV ranges × 10 coins)
+and is cached for 2 minutes; trend ranges are the single setting
+`SUMMARY_TREND_RANGES = ("24H", "7D")` in `app/main.py`.
+
 ## Limitations
 
 - Scores are a single-point-in-time snapshot of public market data.
@@ -180,7 +209,8 @@ Score is clamped to 0–100. Verdicts:
 
 ## API endpoints
 
-- `GET /` — the single-page app (Scout / Diligence / Trends / Share tabs + token detail view)
+- `GET /` — the single-page app (Scout / Diligence / Trends / Share / Summary tabs + token detail view)
+- `POST /api/summary` — `{selection, addresses?, pools?, ai}` → stats pack for the top 10 outstanding feed coins (or custom picks) and, when `ai` is true, a Standouts / Trends / Watch-outs summary (`summary_mode`: `gemini` or `rule-based`)
 - `GET /api/token/{token_address}` — a scored Scout-style pool entry for any token address (powers homepage Import)
 - `GET /api/solana/{token_address}` — direct Solana RPC mint-account read (mint / freeze authority, supply, token program), independent of CoinGecko
 - `POST /api/share/explain` — `{metric, coins}` → Gemini investigation summary for the Share comparison (rule-based fallback)
