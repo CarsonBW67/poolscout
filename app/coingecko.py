@@ -38,7 +38,16 @@ ENDPOINTS = {
     "token_pools": f"/onchain/networks/{NETWORK}/tokens/{{address}}/pools",
     "pool_ohlcv": f"/onchain/networks/{NETWORK}/pools/{{pool_address}}/ohlcv/{{timeframe}}",
     "top_holders": f"/onchain/networks/{NETWORK}/tokens/{{address}}/top_holders",
+    # v3 - Summary "why did it move" evidence (each optional; failures degrade to "unavailable")
+    "onchain_categories": "/onchain/categories",
+    "coin_insights": "/insights",
 }
+# v3: the Scout feed targets this many pools after merging + de-duplicating
+# new_pools and trending_pools pages (20 pools per CoinGecko page).
+FEED_TARGET_POOLS = 50
+FEED_MAX_PAGES_PER_SOURCE = 3
+
+
 REQUEST_TIMEOUT_SECONDS = 10.0
 
 # Trends tab: one (timeframe, aggregate, limit) triple per selectable UI
@@ -172,29 +181,74 @@ def _normalize_pool(pool_obj: dict, source_path: str) -> dict:
         "volume_24h_usd": _to_float(volume_usd.get("h24") if isinstance(volume_usd, dict) else None),
         "price_usd": _to_float(_attr(attributes, "base_token_price_usd")),
         "price_change_24h_pct": _to_float(price_change.get("h24") if isinstance(price_change, dict) else None),
+        # v3: shorter price-change windows the pool payload also carries
+        "price_change_1h_pct": _to_float(price_change.get("h1") if isinstance(price_change, dict) else None),
+        "price_change_6h_pct": _to_float(price_change.get("h6") if isinstance(price_change, dict) else None),
+        # v3: valuation fields for the Filters panel bands. CoinGecko returns
+        # market_cap_usd = null for unverified tokens; it is kept as None.
+        "market_cap_usd": _to_float(_attr(attributes, "market_cap_usd")),
+        "fdv_usd": _to_float(_attr(attributes, "fdv_usd")),
+        "volume_1h_usd": _to_float(volume_usd.get("h1") if isinstance(volume_usd, dict) else None),
+        "volume_6h_usd": _to_float(volume_usd.get("h6") if isinstance(volume_usd, dict) else None),
         "txns_24h": txns_24h,
         "source": source_path,
     }
 
 
-async def fetch_pools_live() -> list[dict]:
-    """Fetch + merge new_pools and trending_pools from CoinGecko, normalized."""
-    pools: dict[str, dict] = {}
-    new_payload = await _get(ENDPOINTS["new_pools"])
-    for item in new_payload.get("data", []) or []:
-        normalized = _normalize_pool(item, ENDPOINTS["new_pools"])
-        pools[normalized["address"]] = normalized
-    try:
-        trending_payload = await _get(ENDPOINTS["trending_pools"])
-        for item in trending_payload.get("data", []) or []:
-            normalized = _normalize_pool(item, ENDPOINTS["trending_pools"])
-            pools.setdefault(normalized["address"], normalized)
-    except CoinGeckoError:
-        # new_pools alone is already enough to serve a scout response.
-        pass
+def merge_pool_pages(new_pages: list[list[dict]], trending_pages: list[list[dict]], target: int = FEED_TARGET_POOLS) -> list[dict]:
+    """Pure merge step for the Scout feed: interleave new_pools and
+    trending_pools (page order kept), drop duplicate pool addresses (first
+    occurrence wins) and cap at ``target``. Interleaving keeps both sources
+    represented when the cap cuts the list."""
+    new_flat = [p for page in new_pages for p in page]
+    trend_flat = [p for page in trending_pages for p in page]
+    merged: dict[str, dict] = {}
+    for i in range(max(len(new_flat), len(trend_flat))):
+        for src in (new_flat, trend_flat):
+            if i < len(src):
+                pool = src[i]
+                addr = pool.get("address")
+                if addr and addr != "n/a" and addr not in merged:
+                    merged[addr] = pool
+    return list(merged.values())[:target]
+
+
+async def _pool_page(key: str, page: int) -> list[dict]:
+    path = ENDPOINTS[key] + (f"?page={page}" if page > 1 else "")
+    payload = await _get(path)
+    return [_normalize_pool(item, ENDPOINTS[key]) for item in (payload.get("data", []) or [])]
+
+
+async def fetch_pools_live(target: int = FEED_TARGET_POOLS) -> list[dict]:
+    """Fetch + merge new_pools and trending_pools from CoinGecko, normalized,
+    until ``target`` unique pools are collected (v3: 50 by default). Pages
+    are requested in parallel rounds; a failed trending page is tolerated,
+    and new_pools page 1 must succeed for a live response."""
+    new_pages: list[list[dict]] = []
+    trending_pages: list[list[dict]] = []
+    page = 1
+    while page <= FEED_MAX_PAGES_PER_SOURCE:
+        # Round 1 asks for 2 pages of each source (up to 80 rows), later
+        # rounds one more page of each, until the target is reached.
+        pages = [page, page + 1] if page == 1 else [page]
+        jobs = [_pool_page("new_pools", p) for p in pages] + [_pool_page("trending_pools", p) for p in pages]
+        results = await asyncio.gather(*jobs, return_exceptions=True)
+        half = len(pages)
+        for idx, res in enumerate(results):
+            if isinstance(res, Exception):
+                if idx == 0 and page == 1:
+                    raise res if isinstance(res, CoinGeckoError) else CoinGeckoError(str(res))
+                continue
+            (new_pages if idx < half else trending_pages).append(res)
+        page += len(pages)
+        if len(merge_pool_pages(new_pages, trending_pages, target)) >= target:
+            break
+        if all(isinstance(r, Exception) or not r for r in results):
+            break  # sources exhausted
+    pools = merge_pool_pages(new_pages, trending_pages, target)
     if not pools:
         raise CoinGeckoError("CoinGecko returned no pools for solana new_pools/trending_pools")
-    return list(pools.values())
+    return pools
 
 
 async def fetch_pool_ohlcv_live(pool_address: str, timeframe: str, aggregate: int, limit: int) -> list[dict]:
@@ -333,6 +387,79 @@ async def fetch_top_holders_live(address: str) -> dict:
         "top10_share_pct": round(sum(pcts), 2) if pcts else None,
     }
 
+async def fetch_token_move_context_live(address: str) -> dict:
+    """v3 Summary evidence for one token: its CoinGecko/GeckoTerminal
+    categories, CoinGecko coin id (for Coin Insights) and every pool that
+    trades it (fresh-pool activity). Two parallel calls; raises
+    CoinGeckoError when token info is unavailable."""
+    info_path = ENDPOINTS["token_info"].format(address=address)
+    pools_path = ENDPOINTS["token_pools"].format(address=address)
+    info_payload, pools_payload = await asyncio.gather(_get(info_path), _get(pools_path), return_exceptions=True)
+    if isinstance(info_payload, Exception):
+        raise info_payload if isinstance(info_payload, CoinGeckoError) else CoinGeckoError(str(info_payload))
+    info_data = info_payload.get("data")
+    attrs = info_data.get("attributes", {}) if isinstance(info_data, dict) else {}
+    pools = [] if isinstance(pools_payload, Exception) else [
+        _normalize_pool(p, pools_path) for p in (pools_payload.get("data", []) or [])
+    ]
+    cats = attrs.get("categories") if isinstance(attrs.get("categories"), list) else []
+    gt_ids = attrs.get("gt_category_ids") if isinstance(attrs.get("gt_category_ids"), list) else []
+    return {
+        "categories": [str(c) for c in cats][:6],
+        "gt_category_ids": [str(c) for c in gt_ids][:6],
+        "coingecko_coin_id": attrs.get("coingecko_coin_id") or None,
+        "pools": pools,
+        "pools_available": not isinstance(pools_payload, Exception),
+        "source": info_path,
+    }
+
+
+async def fetch_onchain_categories_live() -> dict[str, dict]:
+    """GeckoTerminal onchain categories (top 50 by 24h volume), keyed by id,
+    with their volume-change percentages. May be plan-gated: raises
+    CoinGeckoError when unavailable."""
+    path = ENDPOINTS["onchain_categories"] + "?sort=h24_volume_usd_desc"
+    payload = await _get(path)
+    out: dict[str, dict] = {}
+    for item in payload.get("data", []) or []:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        a = item.get("attributes", {}) or {}
+        vc = a.get("volume_change_percentage") or {}
+        out[item["id"]] = {
+            "name": a.get("name") or item["id"],
+            "volume_change_1h_pct": _to_float(vc.get("h1")),
+            "volume_change_6h_pct": _to_float(vc.get("h6")),
+            "volume_change_24h_pct": _to_float(vc.get("h24")),
+            "h24_volume_usd": _to_float(a.get("h24_volume_usd")),
+            "reserve_in_usd": _to_float(a.get("reserve_in_usd")),
+            "h24_tx_count": a.get("h24_tx_count"),
+            "source": path,
+        }
+    if not out:
+        raise CoinGeckoError("No onchain categories returned")
+    return out
+
+
+async def fetch_coin_insights_live(coin_id: str, days: int = 7, limit: int = 3) -> list[dict]:
+    """CoinGecko Coin Insights (AI-generated insight titles/descriptions) for
+    one coin id, newest first, limited to the last ``days`` days. May be
+    plan-gated: raises CoinGeckoError when unavailable."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    path = f"{ENDPOINTS['coin_insights']}?coin_id={coin_id}&per_page={limit}&from={since}"
+    payload = await _get(path)
+    items = payload if isinstance(payload, list) else (payload.get("data") if isinstance(payload, dict) else None) or []
+    out = []
+    for it in items[:limit]:
+        if isinstance(it, dict) and it.get("title"):
+            out.append({
+                "title": str(it.get("title"))[:200],
+                "description": str(it.get("description") or "")[:400],
+                "posted_at": it.get("posted_at"),
+                "source": ENDPOINTS["coin_insights"],
+            })
+    return out
+
 # ---------------------------------------------------------------------------
 # SAMPLE DATA — realistic but clearly-labelled fallback used whenever live
 # CoinGecko calls are unavailable or fail. Keep shapes identical to the
@@ -349,6 +476,7 @@ SAMPLE_POOLS: list[dict] = [
         "age_hours": 72.0,
         "volume_24h_usd": 410_200.0,
         "price_usd": 1.84,
+        "market_cap_usd": 1_840_000_000.0, "fdv_usd": 1_840_000_000.0,
         "txns_24h": {"buys": 980, "sells": 860},
         "source": SAMPLE_SOURCE_TAG,
     },
@@ -360,6 +488,7 @@ SAMPLE_POOLS: list[dict] = [
         "age_hours": 5.5,
         "volume_24h_usd": 320_100.0,
         "price_usd": 0.0000182,
+        "market_cap_usd": 1_190_000_000.0, "fdv_usd": 1_210_000_000.0,
         "txns_24h": {"buys": 540, "sells": 610},
         "source": SAMPLE_SOURCE_TAG,
     },
@@ -370,6 +499,7 @@ SAMPLE_POOLS: list[dict] = [
         "age_hours": 0.4,
         "volume_24h_usd": 55_000.0,
         "price_usd": 0.0041,
+        "market_cap_usd": None,            "fdv_usd": 4_100_000.0,
         "txns_24h": {"buys": 410, "sells": 12},
         "source": SAMPLE_SOURCE_TAG,
     },
@@ -380,6 +510,7 @@ SAMPLE_POOLS: list[dict] = [
         "age_hours": 0.1,
         "volume_24h_usd": 1_200.0,
         "price_usd": 0.0000007,
+        "market_cap_usd": None,            "fdv_usd": 700_000.0,
         "txns_24h": {"buys": 0, "sells": 44},
         "source": SAMPLE_SOURCE_TAG,
     },
@@ -390,6 +521,7 @@ SAMPLE_POOLS: list[dict] = [
         "age_hours": 340.0,
         "volume_24h_usd": 310.0,
         "price_usd": 0.00061,
+        "market_cap_usd": 610_000.0,       "fdv_usd": 610_000.0,
         "txns_24h": {"buys": 3, "sells": 1},
         "source": SAMPLE_SOURCE_TAG,
     },
@@ -400,6 +532,7 @@ SAMPLE_POOLS: list[dict] = [
         "age_hours": 1200.0,
         "volume_24h_usd": 890_000.0,
         "price_usd": 4.12,
+        "market_cap_usd": 41_200_000.0,    "fdv_usd": 61_800_000.0,
         "txns_24h": {"buys": 2100, "sells": 1950},
         "source": SAMPLE_SOURCE_TAG,
     },
