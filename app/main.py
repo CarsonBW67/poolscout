@@ -10,8 +10,10 @@ from __future__ import annotations
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 import asyncio
+import hashlib
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 
@@ -1892,7 +1894,7 @@ tr.innerHTML = `
 <td data-label="Age">${fmtHours(pool.age_hours)}</td>
 <td data-label="24h Volume">${fmtUsd(pool.volume_24h_usd)}</td>
 <td data-label="24h change">${fmtPctCell(pool.price_change_24h_pct)}</td>
-<td data-label="24h Txns">${(txns.buys ?? 'n/a')} buys / ${(txns.sells ?? 'n/a')} sells</td>
+<td data-label="24h Txns">${escHtml(txns.buys ?? 'n/a')} buys / ${escHtml(txns.sells ?? 'n/a')} sells</td>
 <td data-label="Source" class="muted">${escHtml(pool.source)}</td>
 `;
 const removeBtn = tr.querySelector('[data-remove]');
@@ -2030,7 +2032,7 @@ const memoLabels = { liquidity_usd: 'Total Token Liquidity (All Pools)' };
 Object.entries(memoFields).forEach(([key, field]) => {
 const card = document.createElement('div');
 card.className = 'memo-card';
-const label = memoLabels[key] || key.replace(/_/g, ' ');
+const label = liquidityLabel(key, field, memoLabels[key] || key.replace(/_/g, ' '));
 const value = fmtMemoValue(key, field.value);
 const isDesc = key === 'description';
 const isAddr = /address$/i.test(key) && typeof field.value === 'string';
@@ -2570,7 +2572,7 @@ const isActive = !trendsActiveSeries || trendsActiveSeries === s.address;
 const opacity = isActive ? 1 : 0.22;
 const strokeWidth = trendsActiveSeries === s.address ? 3.5 : 2.5;
 const d = s.times.map((t, i) => (i === 0 ? 'M' : 'L') + xFor(t).toFixed(1) + ',' + yFor(s.pct[i]).toFixed(1)).join(' ');
-parts.push('<path id="' + sanitizeId(s.address) + '" data-address="' + s.address + '" d="' + d + '" fill="none" stroke="' + color + '" stroke-width="' + strokeWidth + '" opacity="' + opacity + '" style="transition: opacity 0.15s ease;" />');
+parts.push('<path id="' + sanitizeId(s.address) + '" data-address="' + escHtml(s.address) + '" d="' + d + '" fill="none" stroke="' + color + '" stroke-width="' + strokeWidth + '" opacity="' + opacity + '" style="transition: opacity 0.15s ease;" />');
 const lastIdx = s.times.length - 1;
 const lastX = xFor(s.times[lastIdx]);
 const lastY = yFor(s.pct[lastIdx]);
@@ -3059,10 +3061,12 @@ function renderDetailStatCards(memo) {
     card.className = 'memo-card stat-card';
     const value = field ? fmtMemoValue(key, field.value) : 'n/a';
     const source = field ? field.source : 'n/a';
+    const shownLabel = liquidityLabel(key, field, label);  // FIX-11
+    // FIX-13: label / value / source are escaped like every other card
     card.innerHTML = `
-<div class="label">${label}</div>
-<div class="value" data-stat-key="${key}">${value}</div>
-<div class="source">source: ${source}</div>
+<div class="label">${escHtml(shownLabel)}</div>
+<div class="value" data-stat-key="${escHtml(key)}">${escHtml(value)}</div>
+<div class="source">source: ${escHtml(source)}</div>
 `;
     grid.appendChild(card);
   });
@@ -3181,6 +3185,12 @@ function agentNotes(pool, rs) {
 
 function escHtml(t) {
   return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function liquidityLabel(key, field, fallback) {
+  // FIX-11: when CoinGecko reports no total_reserve_in_usd the backend falls
+  // back to the largest single pool (its source ends in /pools) - say so.
+  if (key === 'liquidity_usd' && field && String(field.source || '').endsWith('/pools')) return 'Largest Pool Liquidity';
+  return fallback;
 }
 function addrParam(a) {
   // For addresses interpolated into inline handler arguments: keep only
@@ -3967,6 +3977,29 @@ def _cg_upstream_error(exc: CoinGeckoError) -> JSONResponse | None:
     return JSONResponse({"error": f"CoinGecko is temporarily unavailable ({label}) - please try again shortly."}, status_code=502)
 
 
+# FIX-5: every user-supplied address is checked before it reaches CoinGecko,
+# Solana RPC or a cache key. The built-in SAMPLE addresses stay allowed.
+_SAMPLE_ADDRS = set(list_sample_token_addresses()) | {p["address"] for p in get_sample_pools()}
+
+
+def _addr_ok(a) -> bool:
+    return isinstance(a, str) and (bool(_BASE58_RE.match(a)) or a in _SAMPLE_ADDRS)
+
+
+def _bad_addr() -> JSONResponse:
+    return JSONResponse({"error": "Not a valid Solana address."}, status_code=400)
+
+
+def _client_ip(request: Request) -> str:
+    """FIX-10: behind Vercel's proxy the socket peer is not the user. Vercel's
+    edge sets x-forwarded-for / x-real-ip; they are trusted only on Vercel."""
+    if os.environ.get("VERCEL"):
+        fwd = request.headers.get("x-forwarded-for") or request.headers.get("x-real-ip") or ""
+        if fwd:
+            return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
 # Best-effort protection for the public AI endpoints (per server instance):
 # a per-IP sliding window over the Gemini-backed routes, plus a short
 # cache of successful agent reports per token.
@@ -3975,10 +4008,12 @@ _AI_RATE_MAX = 12
 _AI_RATE_WINDOW = 300.0
 _AGENT_CACHE: dict[str, tuple[float, dict]] = {}
 _AGENT_CACHE_TTL = 120.0
+_AGENT_DEADLINE_S = 52.0   # whole /api/agent request, inside the 60s Vercel limit
+_AGENT_FC_BUDGET_S = 35.0  # the Gemini function-calling attempt
 
 
 def _ai_rate_check(request: Request) -> JSONResponse | None:
-    ip = request.client.host if request.client else "unknown"
+    ip = _client_ip(request)
     now = time.monotonic()
     hits = [t for t in _AI_RATE.get(ip, []) if now - t < _AI_RATE_WINDOW]
     if len(hits) >= _AI_RATE_MAX:
@@ -4019,6 +4054,8 @@ async def api_scout() -> JSONResponse:
 
 @app.get("/api/diligence/{token_address}")
 async def api_diligence(token_address: str) -> JSONResponse:
+    if not _addr_ok(token_address):  # FIX-5
+        return _bad_addr()
     try:
         memo = await fetch_token_diligence_live(token_address)
         extras = memo.pop("extras", None)
@@ -4052,6 +4089,8 @@ async def api_diligence(token_address: str) -> JSONResponse:
 async def api_token(token_address: str):
     """Build a Scout-style, scored pool entry for any token address, so the
     homepage can import coins that are not in the 50-pool Scout feed."""
+    if not _addr_ok(token_address):  # FIX-5
+        return _bad_addr()
     try:
         memo = await fetch_token_diligence_live(token_address)
         mode = "live"
@@ -4105,6 +4144,8 @@ async def api_token(token_address: str):
 
 @app.get("/api/solana/{token_address}")
 async def api_solana(token_address: str):
+    if not _addr_ok(token_address):  # FIX-5
+        return _bad_addr()
     try:
         info = await fetch_mint_info_rpc(token_address)
         return JSONResponse({"mode": "live", "token_address": token_address, "mint": info})
@@ -4239,9 +4280,9 @@ async def api_trends(addresses: str, metric: str, range: str) -> JSONResponse:
         return JSONResponse(
             {"error": f"Unsupported range '{range}'. Use one of {list(RANGE_PARAMS)}."}, status_code=400
         )
-    pool_addresses = [a.strip() for a in addresses.split(",") if a.strip()]
+    pool_addresses = [a for a in (x.strip() for x in addresses.split(",")) if a and _addr_ok(a)]  # FIX-5
     if not pool_addresses:
-        return JSONResponse({"error": "No pool addresses supplied."}, status_code=400)
+        return JSONResponse({"error": "No valid pool addresses supplied."}, status_code=400)
     # Defensive cap mirroring the UI's own 8-pool limit on the checkbox list.
     pool_addresses = pool_addresses[:8]
     params = RANGE_PARAMS[range]
@@ -4318,7 +4359,7 @@ async def api_trends_explain(payload: dict, request: Request):
     limited = _ai_rate_check(request)
     if limited is not None:
         return limited
-    addresses = [a for a in (payload.get("addresses") or []) if isinstance(a, str) and a][:8]
+    addresses = [a for a in (payload.get("addresses") or []) if _addr_ok(a)][:8]  # FIX-5
     metric = payload.get("metric") or "price"
     rng = payload.get("range") or "24H"
     if metric not in ("price", "volume"):
@@ -4329,22 +4370,30 @@ async def api_trends_explain(payload: dict, request: Request):
         return JSONResponse({"error": "Select at least one pool"}, status_code=400)
     mode = scout_mode()
     try:
-        # v3: reuse the shared 60s feed cache (the 50-pool feed costs several CoinGecko calls)
-        pools_all = (await _summary_feed())[0] if mode == "live" else get_sample_pools()
+        # v3: reuse the shared 60s feed cache (the 50-pool feed costs several CoinGecko calls).
+        # FIX-4: bounded, and a feed failure no longer switches real addresses
+        # to SAMPLE OHLCV - here the feed only supplies names and liquidity.
+        pools_all = (await asyncio.wait_for(_summary_feed(), timeout=12))[0] if mode == "live" else get_sample_pools()
     except Exception:
-        pools_all = get_sample_pools()
-        mode = "sample"
+        pools_all = []
     by_addr = {p.get("address"): p for p in pools_all}
     params = RANGE_PARAMS[rng]
-    facts_pools = []
-    for addr in addresses:
+
+    async def _candles(addr: str) -> list[dict]:
         try:
             if mode == "live":
-                candles = await fetch_pool_ohlcv_live(addr, params["timeframe"], params["aggregate"], params["limit"])
-            else:
-                candles = get_sample_ohlcv(addr, rng)
+                return await fetch_pool_ohlcv_live(addr, params["timeframe"], params["aggregate"], params["limit"])
+            return get_sample_ohlcv(addr, rng)
         except Exception:
-            candles = []
+            return []
+
+    # FIX-4: all pools in parallel under one bound, instead of one after another
+    try:
+        all_candles = await asyncio.wait_for(asyncio.gather(*(_candles(a) for a in addresses)), timeout=15)
+    except asyncio.TimeoutError:
+        all_candles = [[] for _ in addresses]
+    facts_pools = []
+    for addr, candles in zip(addresses, all_candles):
         series = _series_from_candles(addr, metric, mode, candles)
         values = [pt.get("value") for pt in series.get("points", []) if pt.get("value") is not None]
         pct_change = None
@@ -4372,7 +4421,10 @@ async def api_trends_explain(payload: dict, request: Request):
             "insufficient_history": len(values) < 2,
         })
     facts = {"metric": metric, "range": rng, "mode": mode, "pools": facts_pools, "thin_liquidity_line_usd": 50000, "volume_pickup_line_pct": 50}
-    text, model = await _gemini_trends_explain(facts)
+    try:
+        text, model = await asyncio.wait_for(_gemini_trends_explain(facts), timeout=20)  # FIX-4
+    except asyncio.TimeoutError:
+        text, model = None, "timed out inside the request deadline"
     note = _verify_ai_text(text, facts) if text else (f"Gemini unavailable ({model})" if model else None)
     if text and note is None:
         return {"source": "gemini", "model": model, "text": text, "facts": facts, "generated_at": _now_iso()}
@@ -4406,6 +4458,17 @@ def _memo_value(memo: dict, key: str):
     return field.get("value") if isinstance(field, dict) else None
 
 
+def _overview_top10(extras) -> float | None:
+    """FIX-1: the token overview's top-10 holder share, or None when the
+    distribution is missing or has no usable top_10 figure."""
+    dist = (extras or {}).get("holders_distribution")
+    raw = dist.get("top_10") if isinstance(dist, dict) else None
+    try:
+        return float(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _build_signals(scored, memo, extras, holders_result, rpc_info=None):
     risk: list[str] = []
     positive: list[str] = []
@@ -4436,27 +4499,24 @@ def _build_signals(scored, memo, extras, holders_result, rpc_info=None):
         if age is None:
             unknowns.append("Pool age - unknown")
         if buys is None or sells is None:
-            unknowns.append("24h buy/sell counts - unavailable")
+            unknowns.append("24h buys and sells counts - unavailable")  # FIX-6: "buy/" trips the advice filter
         if scored.get("price_usd") is None:
             unknowns.append("Price - not reported")
     gt = _memo_value(memo, "gt_score")
     if isinstance(gt, (int, float)) and gt >= 70:
         positive.append(f"GeckoTerminal score {gt}")
     share = holders_result.get("top10_share_pct") if holders_result else None
+    share_src = "CoinGecko top holders"
     if share is None:
-        dist = extras.get("holders_distribution") or {}
-        raw_top10 = dist.get("top_10") if isinstance(dist, dict) else None
-        try:
-            share = float(raw_top10) if raw_top10 is not None else None
-        except (TypeError, ValueError):
-            share = None
+        share = _overview_top10(extras)
+        share_src = "CoinGecko token info holder distribution"
     if share is not None:
         if share >= 50:
             risk.append(f"Top 10 holders control {share}% of supply - concentrated")
         elif share >= 25:
             unknowns.append(f"Top 10 holders hold {share}% of supply - concentration observed; context required (top wallets may include LP or exchange wallets)")
         else:
-            positive.append(f"Top 10 holders hold {share}% of supply - lower concentration observed (CoinGecko token info)")
+            positive.append(f"Top 10 holders hold {share}% of supply - lower concentration observed ({share_src})")
     else:
         unknowns.append("Holder concentration - not available from CoinGecko for this token")
     mint_auth = extras.get("mint_authority")
@@ -4523,7 +4583,7 @@ def _rules_explain(facts: dict) -> str:
 
     obs = (
         f"{name} ({symbol}) scores {facts.get('score')} ({facts.get('verdict')}) on its main pool "
-        f"{facts.get('pool_name')}; price {_fmt_price(facts.get('price_usd'))}, total token liquidity (all pools) {_fmt_money(facts.get('liquidity_usd'))}, "
+        f"{facts.get('pool_name')}; price {_fmt_price(facts.get('price_usd'))}, {facts.get('liquidity_label') or 'liquidity'} {_fmt_money(facts.get('liquidity_usd'))}, "
         f"24h volume {_fmt_money(facts.get('volume_24h_usd'))}, 24h price change {facts.get('price_change_24h_pct')}%."
     )
     bd = facts.get("breakdown") or {}
@@ -4619,7 +4679,10 @@ async def api_agent(payload: dict, request: Request) -> JSONResponse:
         resp = await _run_agent(payload)
         if resp.status_code == 200 and address:
             try:
-                _AGENT_CACHE[address] = (time.monotonic(), json.loads(bytes(resp.body)))
+                body = json.loads(bytes(resp.body))
+                # FIX-12: a partial (deadline-hit) report is never cached
+                if body.get("agent_mode") != "pipeline-partial":
+                    _AGENT_CACHE[address] = (time.monotonic(), body)
             except Exception:
                 pass
         return resp
@@ -4634,6 +4697,14 @@ class _AgentNotFound(Exception):
 class _FCUnavailable(Exception):
     """The Gemini function-calling loop could not complete; the caller
     falls back to the deterministic pipeline."""
+
+
+class _AgentUpstream(Exception):
+    """FIX-2: CoinGecko failed (429 / 5xx / network) - never reported as 'not found'."""
+
+    def __init__(self, exc):
+        super().__init__(str(exc))
+        self.exc = exc
 
 
 def _agent_ctx(address: str) -> dict:
@@ -4660,10 +4731,12 @@ async def _tool_overview(ctx: dict):
         memo_full = await fetch_token_diligence_live(address)
         ctx["mode"] = "live"
         step = {"tool": "get_token_overview", "status": "ok", "detail": "CoinGecko token info + data + pools, fetched in parallel"}
-    except CoinGeckoError:
+    except CoinGeckoError as exc:
         sample_memo = get_sample_token(address)
         if sample_memo is None:
-            raise _AgentNotFound(address)
+            if getattr(exc, "status", None) == 404:
+                raise _AgentNotFound(address)
+            raise _AgentUpstream(exc)
         ctx["mode"] = "sample"
         memo_full = dict(sample_memo)
         memo_full["pools"] = get_sample_pools_for_token(address)
@@ -4714,19 +4787,21 @@ async def _tool_top_holders(ctx: dict):
             {"tool": "get_top_holders", "status": "ok", "detail": "CoinGecko onchain API"},
             {"available": True, "top10_share_pct": holders.get("top10_share_pct"), "holders_returned": len(holders.get("holders") or [])},
         )
-    except Exception:
-        # The endpoint is optional: when the token overview already carries
-        # a holder distribution, _build_signals uses it in place of the
-        # top-holders list, so report that honestly as a fallback (a
-        # distinct status) rather than as an unexplained failure.
-        if (ctx.get("extras") or {}).get("holders_distribution"):
+    except Exception as exc:
+        # The endpoint is optional: when the token overview carries a usable
+        # top-10 holder share, _build_signals uses it in place of the
+        # top-holders list, so report that honestly as a fallback (a distinct
+        # status). FIX-1: the failure is named, so a parsing bug is never
+        # passed off as "not available on this plan".
+        why = type(exc).__name__ + (f" HTTP {exc.status}" if getattr(exc, "status", None) else "")
+        if _overview_top10(ctx.get("extras")) is not None:
             return (
-                {"tool": "get_top_holders", "status": "fallback", "detail": "Optional endpoint unavailable — overview holder distribution used as fallback."},
-                {"available": False, "reason": "endpoint unavailable for this token or plan; the overview holder distribution is used instead", "fallback": "overview holder distribution"},
+                {"tool": "get_top_holders", "status": "fallback", "detail": f"Optional endpoint unavailable ({why}) — overview holder distribution used as fallback."},
+                {"available": False, "reason": f"top-holders endpoint failed ({why}); the overview holder distribution (top-10 share) is used instead", "fallback": "overview holder distribution"},
             )
         return (
-            {"tool": "get_top_holders", "status": "unavailable", "detail": "Not available for this token or plan"},
-            {"available": False, "reason": "endpoint unavailable for this token or plan, and no overview holder distribution is available either"},
+            {"tool": "get_top_holders", "status": "unavailable", "detail": f"Top-holders endpoint failed ({why})"},
+            {"available": False, "reason": f"top-holders endpoint failed ({why}), and the overview has no top-10 holder distribution either"},
         )
 
 
@@ -4811,6 +4886,21 @@ async def _tool_risk_signals(ctx: dict):
     )
 
 
+def _liquidity_scope(memo) -> tuple[str, str]:
+    """FIX-11: (scope description for the Gemini facts, short label for prose)
+    of memo.liquidity_usd. fetch_token_diligence_live falls back to the
+    largest single pool (source ends in /pools) when CoinGecko reports no
+    total_reserve_in_usd."""
+    field = (memo or {}).get("liquidity_usd")
+    src = str(field.get("source") or "") if isinstance(field, dict) else ""
+    if src == "SAMPLE":
+        return "SAMPLE data (built-in sample token)", "liquidity (SAMPLE data)"
+    if src.endswith("/pools"):
+        return ("largest single pool only (CoinGecko total_reserve_in_usd not reported for this token)",
+                "largest pool liquidity")
+    return "total token liquidity across all pools (CoinGecko total_reserve_in_usd)", "total token liquidity (all pools)"
+
+
 def _agent_facts(ctx: dict) -> dict:
     scored, memo, signals, confidence = ctx["scored"], ctx["memo"], ctx["signals"], ctx["confidence"]
     rpc = ctx["rpc"]
@@ -4823,7 +4913,8 @@ def _agent_facts(ctx: dict) -> dict:
         "breakdown": scored.get("breakdown") if scored else None,
         "price_usd": _memo_value(memo, "price_usd"),
         "liquidity_usd": _memo_value(memo, "liquidity_usd"),
-        "liquidity_scope": "total token liquidity across all pools (CoinGecko total_reserve_in_usd)",
+        "liquidity_scope": _liquidity_scope(memo)[0],  # FIX-11: follows where the figure came from
+        "liquidity_label": _liquidity_scope(memo)[1],
         "main_pool_liquidity_usd": scored.get("liquidity_usd") if scored else None,
         "volume_24h_usd": _memo_value(memo, "volume_24h_usd"),
         "gt_score": _memo_value(memo, "gt_score"),
@@ -4865,6 +4956,19 @@ def _agent_response(ctx: dict, text: str, source: str, agent_mode: str) -> JSONR
     )
 
 
+_DISCLAIMER_RE = re.compile(
+    r"\b(?:this\s+)?(?:is|are|does|do)?\s*(?:not|no)\s+(?:be\s+(?:taken|considered|construed)\s+as\s+|constitute\s+)?(?:financial|investment)\s+advice\b",
+    re.I,
+)
+
+
+def _agent_verify(text: str, facts: dict) -> str | None:
+    """FIX-6: the grounding + advice check the Trends/Share/Summary drafts
+    already get. A standard 'not investment advice' disclaimer is ignored by
+    the advice check. Returns a rejection reason, or None when acceptable."""
+    return _verify_ai_text(_DISCLAIMER_RE.sub(" ", text or ""), facts)
+
+
 async def _agent_pipeline(ctx: dict) -> JSONResponse:
     """Deterministic pipeline: fixed order, but the independent data
     collectors (top holders, Solana RPC mint read, OHLCV) run in parallel
@@ -4884,17 +4988,29 @@ async def _agent_pipeline(ctx: dict) -> JSONResponse:
         ctx["steps"].append(step)
     await _tool_risk_signals(ctx)
     facts = _agent_facts(ctx)
+    rejected = None
     if ctx.get("deadline") and time.monotonic() > ctx["deadline"] - 10:
-        text, gemini_err = None, "skipped to respect the 52s request deadline"
+        text, gemini_err = None, f"skipped to respect the {_AGENT_DEADLINE_S:g}s request deadline"
     else:
-        text, gemini_err = await _gemini_explain(facts)
+        # FIX-12: Gemini gets only the time left, so a report whose data was
+        # fully collected is never cut down to a "partial" one.
+        budget = (ctx["deadline"] - time.monotonic() - 2) if ctx.get("deadline") else 25.0
+        try:
+            text, gemini_err = await asyncio.wait_for(_gemini_explain(facts), timeout=max(1.0, budget))
+        except asyncio.TimeoutError:
+            text, gemini_err = None, "timed out inside the request deadline"
+    if text:
+        rejected = _agent_verify(text, {"address": ctx["address"], "facts": facts})  # FIX-6
+        if rejected:
+            text = None
     if text:
         source = "gemini"
         ctx["steps"].append({"tool": "generate_explanation (Gemini)", "status": "ok", "detail": f"Google Gemini ({gemini_err})"})
     else:
         text = _rules_explain(facts)
         source = "rules"
-        ctx["steps"].append({"tool": "generate_explanation (rule-based)", "status": "ok", "detail": f"Gemini unavailable ({gemini_err}) - rule-based summary used"})
+        detail = (f"Gemini draft rejected ({rejected})" if rejected else f"Gemini unavailable ({gemini_err})") + " - rule-based summary used"
+        ctx["steps"].append({"tool": "generate_explanation (rule-based)", "status": "fallback" if rejected else "ok", "detail": detail})
     return _agent_response(ctx, text, source, "pipeline")
 
 
@@ -5050,13 +5166,23 @@ async def _agent_fc(ctx: dict) -> JSONResponse:
         responses = []
         for call, (step, result) in zip(calls, executed):
             ctx["steps"].append(step)
+            ctx.setdefault("tool_results", []).append(result)  # FIX-6: grounding evidence
             responses.append({"functionResponse": {"name": call.get("name") or "", "response": {"result": result}}})
         contents.append({"role": "user", "parts": responses})
     if not final_text:
         raise _FCUnavailable("model did not produce a summary within the round limit")
+    if ctx["memo"] is None:
+        # FIX-6: a summary written without the token overview has no data behind it
+        raise _FCUnavailable("model finished without fetching the token overview")
     if ctx["signals"] is None:
         await _tool_risk_signals(ctx)
         ctx["steps"].append({"tool": "calculate_risk_signals", "status": "ok", "detail": "Python risk engine (run by the backend to complete the report)"})
+    # FIX-6: same grounding / advice check as the other AI outputs; a rejected
+    # draft is replaced by the labelled rule-based summary.
+    reject = _agent_verify(final_text, {"address": ctx["address"], "facts": _agent_facts(ctx), "tools": ctx.get("tool_results", [])})
+    if reject:
+        ctx["steps"].append({"tool": "generate_explanation (rule-based)", "status": "fallback", "detail": f"Gemini draft rejected ({reject}) - rule-based summary used"})
+        return _agent_response(ctx, _rules_explain(_agent_facts(ctx)), "rules", "function-calling")
     ctx["steps"].append({"tool": "generate_explanation (Gemini)", "status": "ok", "detail": f"Written by the model from its own tool results ({model_used})"})
     return _agent_response(ctx, final_text, "gemini", "function-calling")
 
@@ -5092,6 +5218,8 @@ async def _run_agent(payload: dict) -> JSONResponse:
     address = str((payload or {}).get("token_address") or "").strip()
     if not address:
         return JSONResponse({"error": "token_address is required"}, status_code=400)
+    if not _addr_ok(address):  # FIX-5
+        return _bad_addr()
     not_found = JSONResponse(
         {"error": "Token not found on CoinGecko and this address is not one of the built-in SAMPLE tokens."},
         status_code=404,
@@ -5106,17 +5234,19 @@ async def _run_agent(payload: dict) -> JSONResponse:
     # function limit. Both attempts share one ctx, so data the FC loop
     # already fetched (e.g. the token overview) is reused, not re-fetched.
     started = time.monotonic()
-    deadline = started + 52
+    deadline = started + _AGENT_DEADLINE_S
     ctx = _agent_ctx(address)
     ctx["deadline"] = deadline
     fc_error = None
     if os.environ.get("GEMINI_API_KEY"):
         try:
-            return await asyncio.wait_for(_agent_fc(ctx), timeout=35)
+            return await asyncio.wait_for(_agent_fc(ctx), timeout=min(_AGENT_FC_BUDGET_S, _AGENT_DEADLINE_S))
         except _AgentNotFound:
             return not_found
+        except _AgentUpstream as exc:  # FIX-2: rate limit / outage, not "not found"
+            return _cg_upstream_error(exc.exc) or not_found
         except asyncio.TimeoutError:
-            fc_error = "function-calling loop exceeded its 35s budget"
+            fc_error = f"function-calling loop exceeded its {_AGENT_FC_BUDGET_S:g}s budget"
         except _FCUnavailable as exc:
             fc_error = str(exc)[:220]
     if fc_error:
@@ -5127,6 +5257,8 @@ async def _run_agent(payload: dict) -> JSONResponse:
         return await asyncio.wait_for(_agent_pipeline(ctx), timeout=max(deadline - time.monotonic(), 0.05))
     except _AgentNotFound:
         return not_found
+    except _AgentUpstream as exc:  # FIX-2
+        return _cg_upstream_error(exc.exc) or not_found
     except asyncio.TimeoutError:
         return await _agent_partial_response(ctx)
 
@@ -5183,7 +5315,7 @@ _BASE58_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
 
 
 def _summary_stats_rate_check(request: Request) -> JSONResponse | None:
-    ip = request.client.host if request.client else "unknown"
+    ip = _client_ip(request)
     now = time.monotonic()
     hits = [t for t in _SUMMARY_STATS_RATE.get(ip, []) if now - t < _AI_RATE_WINDOW]
     if len(hits) >= _SUMMARY_STATS_RATE_MAX:
@@ -5326,17 +5458,19 @@ async def _summary_candles(address: str, rng: str, mode: str, sem: asyncio.Semap
     hit = _SUMMARY_OHLCV_CACHE.get(key)
     if hit and time.monotonic() - hit[0] < _SUMMARY_OHLCV_TTL:
         return address, rng, hit[1]
-    if time.monotonic() > deadline:
-        return address, rng, []
-    candles: list[dict] = []
+    # FIX-3a: returns None (= "not loaded", never cached) when the deadline
+    # passed or CoinGecko failed; [] is a real "no history" answer.
     async with sem:
-        try:
-            params = RANGE_PARAMS[rng]
-            candles = await fetch_pool_ohlcv_live(address, params["timeframe"], params["aggregate"], params["limit"])
-            if not candles:
-                raise CoinGeckoError(f"No OHLCV candles for {address}")
-        except CoinGeckoError:
+        if time.monotonic() > deadline:  # re-checked after waiting for the semaphore
+            return address, rng, None
+        if mode != "live":
             candles = get_sample_ohlcv(address, rng)
+        else:
+            try:
+                params = RANGE_PARAMS[rng]
+                candles = await fetch_pool_ohlcv_live(address, params["timeframe"], params["aggregate"], params["limit"])
+            except CoinGeckoError:
+                return address, rng, None
     _SUMMARY_OHLCV_CACHE[key] = (time.monotonic(), candles)
     return address, rng, candles
 
@@ -5494,11 +5628,57 @@ def _summary_pick(feed: list[dict], limit: int) -> tuple[list[tuple[dict, list[d
     return picked, skipped
 
 
+_SNAPSHOT_NUM_FIELDS = (
+    "liquidity_usd", "volume_24h_usd", "age_hours", "price_usd", "price_change_24h_pct",
+    "price_change_1h_pct", "price_change_6h_pct", "market_cap_usd", "fdv_usd",
+    "volume_1h_usd", "volume_6h_usd",
+)
+
+
+def _summary_clean_snapshot(snap: dict) -> dict:
+    """FIX-9: a client-sent pool snapshot reduced to known fields with type
+    checks, re-scored server-side and labelled as the user's own data."""
+    def num(v):
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return None
+        v = float(v)
+        return v if v == v and v not in (float("inf"), float("-inf")) else None
+
+    def count(v):
+        return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+
+    tok = snap.get("token_address")
+    txns = snap.get("txns_24h") if isinstance(snap.get("txns_24h"), dict) else {}
+    clean = {
+        "address": snap["address"],
+        "name": str(snap.get("name") or "n/a")[:80],
+        "token_address": tok if _addr_ok(tok) else None,
+        "txns_24h": {"buys": count(txns.get("buys")), "sells": count(txns.get("sells"))},
+        "imported": bool(snap.get("imported")),
+        "source": "client snapshot",
+        "data_origin": "your imported snapshot",
+    }
+    for f in _SNAPSHOT_NUM_FIELDS:
+        clean[f] = num(snap.get(f))
+    return score_pool(clean)
+
+
+def _summary_cache_key(selection: str, top_n: int, addresses: list[str], snapshots) -> str:
+    """FIX-9: custom selections also key on the client snapshots, so one
+    user's snapshot data / AI text is never served to another."""
+    digest = ""
+    if selection == "custom":
+        digest = hashlib.sha256(json.dumps(snapshots or [], sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return f"{selection}|{top_n}|" + ",".join(sorted(addresses)) + "|" + digest
+
+
 async def _summary_resolve_custom(addresses: list[str], snapshots, feed: list[dict], mode: str) -> tuple[list[tuple[dict, list[dict]]], list[str]]:
     by_addr = {p["address"]: p for p in feed}
     for snap in snapshots or []:
-        if isinstance(snap, dict) and snap.get("address"):
-            by_addr.setdefault(snap["address"], snap if snap.get("score") is not None else score_pool(snap))
+        # FIX-9 / FIX-5: never trusted as-is - valid address required,
+        # fields type-checked, score always recomputed, labelled as the user's.
+        if isinstance(snap, dict) and _addr_ok(snap.get("address")):
+            by_addr.setdefault(snap["address"], _summary_clean_snapshot(snap))
     picked: list[tuple[dict, list[dict]]] = []
     skipped: list[str] = []
     for addr in addresses:
@@ -5585,7 +5765,7 @@ async def _summary_stats_pack(selection: str, addresses: list[str], snapshots, s
     feed, mode = await _summary_feed()
     sem = asyncio.Semaphore(_SUMMARY_OHLCV_CONCURRENCY)
     deadline = started + _SUMMARY_STATS_BUDGET
-    cache_key = f"{selection}|{top_n}|" + ",".join(sorted(addresses))
+    cache_key = _summary_cache_key(selection, top_n, addresses, snapshots)
     hit = _SUMMARY_STATS_CACHE.get(cache_key)
     if hit and time.monotonic() - hit[0] < _SUMMARY_CACHE_TTL:
         return dict(hit[1], cached=True)
@@ -5600,7 +5780,7 @@ async def _summary_stats_pack(selection: str, addresses: list[str], snapshots, s
             results = await asyncio.gather(
                 *(_summary_candles(p["address"], "24H", mode, sem, deadline) for p in feed)
             )
-            by_addr = {addr: candles for addr, _, candles in results}
+            by_addr = {addr: candles or [] for addr, _, candles in results}
             for p in feed:
                 p["price_change_24h_pct"] = _summary_trend(by_addr.get(p["address"], []))["change_pct"]
         picked, skipped = _summary_pick(feed, top_n)
@@ -5614,7 +5794,7 @@ async def _summary_stats_pack(selection: str, addresses: list[str], snapshots, s
     trend_results = await asyncio.gather(*trend_jobs) if trend_jobs else []
     trends_by_addr: dict[str, dict] = {}
     for addr, rng, candles in trend_results:
-        trends_by_addr.setdefault(addr, {})[rng] = _summary_trend(candles)
+        trends_by_addr.setdefault(addr, {})[rng] = _summary_trend(candles) if candles is not None else _summary_trend_not_loaded()
     coins = [
         _summary_coin(pool, reasons, trends_by_addr.get(pool["address"], {}), mode)
         for pool, reasons in picked
@@ -5952,7 +6132,7 @@ async def _summary_context(coin: dict, ctx: dict) -> tuple[dict | None, str | No
     if ctx["mode"] != "live":
         return None, "not queried in SAMPLE mode"
     tok = coin.get("token_address")
-    if not tok:
+    if not tok or not _addr_ok(tok):  # FIX-5
         return None, "token address unknown"
     hit = _SUMMARY_CONTEXT_CACHE.get(("ctx", tok))
     if hit and time.monotonic() - hit[0] < _SUMMARY_CONTEXT_TTL:
@@ -6057,6 +6237,14 @@ def _rules_drivers(items: list[dict], mode: str, movers: int = 0) -> str:
     return " ".join(parts) + tail
 
 
+def _summary_drop_unfetched(ctx: dict) -> None:
+    """FIX-7: drop coins whose evidence was never fetched (cancelled by a
+    timeout), so they are reported as 'not investigated in time', not as
+    'no evidence explains the move'."""
+    for key in [k for k, s in ctx["evidence"].items() if not any(f in s for f in ("categories", "pool_activity", "insights"))]:
+        ctx["evidence"].pop(key, None)
+
+
 async def _summary_gather_evidence(pack: dict, ctx: dict, timeout: float) -> None:
     """Deterministic pipeline: investigate the biggest movers with all three
     tools in parallel (used without Gemini, or when the agent loop fails)."""
@@ -6069,6 +6257,7 @@ async def _summary_gather_evidence(pack: dict, ctx: dict, timeout: float) -> Non
         results = await asyncio.wait_for(asyncio.gather(*jobs, return_exceptions=True), timeout=max(1.0, timeout))
     except asyncio.TimeoutError:
         ctx["steps"].append({"tool": "price-move evidence", "status": "unavailable", "detail": "evidence gathering hit its time budget"})
+        _summary_drop_unfetched(ctx)  # FIX-7
         return
     for r in results:
         if isinstance(r, tuple):
@@ -6176,7 +6365,7 @@ async def api_summary(payload: dict, request: Request):
             return JSONResponse({"error": "Custom selection needs a non-empty 'addresses' list."}, status_code=400)
         addresses = [a for a in raw_addresses if isinstance(a, str)][:SUMMARY_MAX_COINS]
     snapshots = payload.get("pools") if isinstance(payload.get("pools"), list) else []
-    cache_key = f"{selection}|{top_n}|" + ",".join(sorted(addresses))
+    cache_key = _summary_cache_key(selection, top_n, addresses, snapshots)
 
     if want_ai:
         hit = _SUMMARY_TEXT_CACHE.get(cache_key)
@@ -6185,7 +6374,11 @@ async def api_summary(payload: dict, request: Request):
 
     started = time.monotonic()
     try:
-        pack = await _summary_stats_pack(selection, addresses, snapshots, started, top_n)
+        # FIX-3b: the stats step is bounded inside the 60s function limit
+        pack = await asyncio.wait_for(_summary_stats_pack(selection, addresses, snapshots, started, top_n),
+                                      timeout=_SUMMARY_STATS_BUDGET + 12)
+    except asyncio.TimeoutError:
+        return JSONResponse({"error": "Summary stats did not finish inside the request time budget - please retry."}, status_code=504)
     except Exception as exc:  # honest failure, never a fabricated pack
         return JSONResponse({"error": f"Summary stats failed: {type(exc).__name__}: {exc}"}, status_code=500)
     if not want_ai:
@@ -6203,16 +6396,21 @@ async def api_summary(payload: dict, request: Request):
             text = await asyncio.wait_for(_summary_fc(pack, ctx), timeout=max(5.0, deadline - time.monotonic() - 10))
         except (asyncio.TimeoutError, _FCUnavailable) as exc:
             agent_mode = "pipeline"
+            _summary_drop_unfetched(ctx)  # FIX-7
             ctx["steps"].append({"tool": "agent_planning (Gemini function calling)", "status": "unavailable", "detail": f"Loop unavailable ({str(exc)[:120] or 'timeout'}) - deterministic pipeline used"})
             text = None
     if pack["coins"] and text is None:
         await _summary_gather_evidence(pack, ctx, min(10.0, deadline - time.monotonic() - 4))
     facts = _summary_facts_with_evidence(pack, ctx)
     if pack["coins"] and text is None and note is None:
-        if time.monotonic() - started > _SUMMARY_GEMINI_CUTOFF:
+        remaining = deadline - time.monotonic() - 2
+        if time.monotonic() - started > _SUMMARY_GEMINI_CUTOFF or remaining < 5:
             note = "Gemini skipped to stay inside the request deadline"
         else:
-            text, model_or_err = await _gemini_summary(facts)
+            try:  # FIX-3c: bounded by the time actually left
+                text, model_or_err = await asyncio.wait_for(_gemini_summary(facts), timeout=remaining)
+            except asyncio.TimeoutError:
+                text, model_or_err = None, "timed out inside the request deadline"
             if text is None:
                 note = f"Gemini unavailable ({model_or_err})"
             else:
