@@ -6,7 +6,7 @@ PoolScout is an AI-powered Solana research agent for new-pool discovery,
 token due diligence and evidence-grounded market-move analysis, built on
 top of the CoinGecko API's onchain data (network: `solana`).
 **Live demo:** https://poolscout-fawn.vercel.app
-**Demo video (3:01):** https://www.youtube.com/watch?v=mPiETz1_hK8
+**Demo video (2:57):** https://www.youtube.com/watch?v=ZdCEJn61fTE
 **Development log:** see [HACKATHON_CHANGELOG.md](HACKATHON_CHANGELOG.md) — everything was built during the hackathon (1–15 Dec 2026); the project build started 5 Dec 2026.
 
 **Solana positioning:** market data comes from CoinGecko's onchain API
