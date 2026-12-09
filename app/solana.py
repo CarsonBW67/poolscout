@@ -84,7 +84,9 @@ async def fetch_mint_info_rpc(token_address: str) -> dict:
             resp.raise_for_status()
             body = resp.json()
     except Exception as exc:
-        raise SolanaRPCError(f"Solana RPC request failed: {exc}") from exc
+        # FIX-14: never echo the exception text - it can contain the RPC URL
+        # (and a keyed provider's ?api-key=...).
+        raise SolanaRPCError(f"Solana RPC request failed ({type(exc).__name__})") from exc
     if body.get("error"):
         raise SolanaRPCError(f"Solana RPC error: {body['error']}")
     value = (body.get("result") or {}).get("value")
@@ -95,5 +97,9 @@ async def fetch_mint_info_rpc(token_address: str) -> dict:
         raise SolanaRPCError(f"account is not an SPL token mint (owner program {owner})")
     info = parse_mint_account(base64.b64decode(value["data"][0]))
     info["program"] = TOKEN_PROGRAMS[owner]
-    info["source"] = f"Solana RPC getAccountInfo ({rpc_url})"
+    try:
+        rpc_host = httpx.URL(rpc_url).host or "custom RPC"
+    except Exception:
+        rpc_host = "custom RPC"
+    info["source"] = f"Solana RPC getAccountInfo ({rpc_host})"  # FIX-14: host only, never the full URL
     return info
