@@ -18,6 +18,7 @@ import asyncio
 import random
 from datetime import datetime, timezone, timedelta
 from typing import Any, Optional
+from urllib.parse import quote
 import httpx
 
 # ---------------------------------------------------------------------------
@@ -49,6 +50,12 @@ FEED_MAX_PAGES_PER_SOURCE = 3
 
 
 REQUEST_TIMEOUT_SECONDS = 10.0
+
+
+def _q(value: Any) -> str:
+    """FIX-5: percent-encode a caller-supplied path/query value so it can
+    never add query parameters or cut the CoinGecko path short."""
+    return quote(str(value), safe="")
 
 # Trends tab: one (timeframe, aggregate, limit) triple per selectable UI
 # range, chosen so aggregate * limit covers exactly the labelled span.
@@ -258,8 +265,10 @@ async def fetch_pool_ohlcv_live(pool_address: str, timeframe: str, aggregate: in
     call fails or the response shape is unexpected. An empty list (not an
     error) is a valid result for a pool with no OHLCV history yet.
     """
-    path = ENDPOINTS["pool_ohlcv"].format(pool_address=pool_address, timeframe=timeframe)
-    path = f"{path}?aggregate={aggregate}&limit={limit}&currency=usd"
+    path = ENDPOINTS["pool_ohlcv"].format(pool_address=_q(pool_address), timeframe=_q(timeframe))
+    # FIX-8: by default CoinGecko omits no-trade intervals, so `limit` candles
+    # could span far more than the labelled range on a quiet pool.
+    path = f"{path}?aggregate={aggregate}&limit={limit}&currency=usd&include_empty_intervals=true"
     payload = await _get(path)
     data = payload.get("data")
     attributes = data.get("attributes", {}) if isinstance(data, dict) else {}
@@ -291,9 +300,9 @@ async def fetch_pool_ohlcv_live(pool_address: str, timeframe: str, aggregate: in
 
 async def fetch_token_diligence_live(address: str) -> dict:
     """Fetch token info + token data + token pools for one Solana token address."""
-    info_path = ENDPOINTS["token_info"].format(address=address)
-    data_path = ENDPOINTS["token_data"].format(address=address)
-    pools_path = ENDPOINTS["token_pools"].format(address=address)
+    info_path = ENDPOINTS["token_info"].format(address=_q(address))
+    data_path = ENDPOINTS["token_data"].format(address=_q(address))
+    pools_path = ENDPOINTS["token_pools"].format(address=_q(address))
     # The three reads are independent: run them in parallel instead of
     # waiting for each in turn. A pools failure still degrades to an
     # empty pool list; info/data failures propagate as before.
@@ -367,17 +376,23 @@ async def fetch_top_holders_live(address: str) -> dict:
     "top10_share_pct"}. Raises CoinGeckoError when the endpoint is
     unavailable (plan, network support, or no holder data for the token).
     """
-    path = ENDPOINTS["top_holders"].format(address=address)
+    path = ENDPOINTS["top_holders"].format(address=_q(address))
     payload = await _get(path)
-    items = payload.get("data") or []
+    # FIX-1: the documented shape is {"data": {"attributes": {"holders": [...]}}}
+    data = payload.get("data") if isinstance(payload, dict) else None
+    attrs = data.get("attributes") if isinstance(data, dict) else None
+    items = attrs.get("holders") if isinstance(attrs, dict) else None
+    if not isinstance(items, list):
+        raise CoinGeckoError(f"Unexpected top_holders response shape for {address}")
     holders: list[dict] = []
     for item in items[:10]:
-        attrs = item.get("attributes", {}) if isinstance(item, dict) else {}
+        if not isinstance(item, dict):
+            continue
         holders.append(
             {
-                "address": attrs.get("address"),
-                "amount": _to_float(attrs.get("amount")),
-                "percentage": _to_float(attrs.get("percentage")),
+                "address": item.get("address"),
+                "amount": _to_float(item.get("amount")),
+                "percentage": _to_float(item.get("percentage")),
             }
         )
     pcts = [h["percentage"] for h in holders if h["percentage"] is not None]
@@ -392,8 +407,8 @@ async def fetch_token_move_context_live(address: str) -> dict:
     categories, CoinGecko coin id (for Coin Insights) and every pool that
     trades it (fresh-pool activity). Two parallel calls; raises
     CoinGeckoError when token info is unavailable."""
-    info_path = ENDPOINTS["token_info"].format(address=address)
-    pools_path = ENDPOINTS["token_pools"].format(address=address)
+    info_path = ENDPOINTS["token_info"].format(address=_q(address))
+    pools_path = ENDPOINTS["token_pools"].format(address=_q(address))
     info_payload, pools_payload = await asyncio.gather(_get(info_path), _get(pools_path), return_exceptions=True)
     if isinstance(info_payload, Exception):
         raise info_payload if isinstance(info_payload, CoinGeckoError) else CoinGeckoError(str(info_payload))
@@ -446,7 +461,7 @@ async def fetch_coin_insights_live(coin_id: str, days: int = 7, limit: int = 3) 
     one coin id, newest first, limited to the last ``days`` days. May be
     plan-gated: raises CoinGeckoError when unavailable."""
     since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
-    path = f"{ENDPOINTS['coin_insights']}?coin_id={coin_id}&per_page={limit}&from={since}"
+    path = f"{ENDPOINTS['coin_insights']}?coin_id={_q(coin_id)}&per_page={int(limit)}&from={since}"
     payload = await _get(path)
     items = payload if isinstance(payload, list) else (payload.get("data") if isinstance(payload, dict) else None) or []
     out = []
