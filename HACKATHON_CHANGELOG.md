@@ -291,3 +291,33 @@ to verify against the git history of this repository.
   highlight) from v3.1 is unchanged — only the colour changed.
   Verified locally (31/31 tests; computed styles checked headlessly)
   before deployment.
+
+## 2026-12-09 — Audit fix rounds and final demo
+
+- External (GPT) audit fix round: Research Agent gained a hard
+  global deadline (52s shared across the function-calling attempt
+  and the deterministic fallback, inside Vercel's 60s limit) with a
+  clearly labelled partial report on timeout; Trends Insights
+  observations are HTML-escaped; the top-holders step gained an
+  honest "fallback" status when the overview holder distribution is
+  substituted; liquidity figures are labelled "Main Pool Liquidity"
+  vs "Total Token Liquidity (All Pools)". README corrected (build
+  window 1–15 Dec, Trends listed, Solana RPC credited as a data
+  source, Summary-with-Drivers screenshot). 37 tests passing.
+- AWS Quick code review of the full codebase, then a full fix round
+  (FIX-1..14, all applied and verified): the headline find was that
+  the top-holders response parser did not match CoinGecko's
+  documented format, so the endpoint had never succeeded on a live
+  token — fixed and verified live (BONK: get_top_holders ok). Also:
+  upstream CoinGecko errors are no longer reported as "Token not
+  found" by the agent; /api/summary and /api/trends/explain gained
+  deadline budgets and no longer mislabel upstream failures as
+  SAMPLE data; address validation at every entry point; agent AI
+  text now passes the same grounding verification as the other AI
+  surfaces; OHLCV requests include empty intervals so labelled
+  ranges are exact; rate limiting keys on the real client IP;
+  Solana RPC URL is redacted to host-only in API responses. 33 new
+  tests added — 70 passing in total.
+- Demo v9 recorded: one-take screen recording (1080p, 60 fps,
+  2:57) covering all five tabs with a live Gemini-written Summary
+  and Drivers investigation on camera.
