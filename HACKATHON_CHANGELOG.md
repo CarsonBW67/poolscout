@@ -1,6 +1,6 @@
 # Hackathon Changelog
 
-PoolScout was built from scratch for the Superteam Earn **"Long Tail: AI
+TailLens (formerly PoolScout) was built from scratch for the Superteam Earn **"Long Tail: AI
 Agents with CoinGecko Data"** hackathon. Project build started **5 Dec 2026**, during the hackathon (which runs from 1 Dec 2026).
 This log records what was added, and when, so the development history is easy
 to verify against the git history of this repository.
@@ -383,3 +383,46 @@ to verify against the git history of this repository.
   Summary depth to 200, test count). The demo video predates Sentinel
   and is described as such; screenshots are unchanged.
 - Fix round and documentation by AWS Quick.
+- **Renamed from PoolScout to TailLens** (the old name collides with many
+  same-named hackathon repositories). Positioning: other tools discover
+  tokens, score risks or monitor changes; TailLens connects all three into
+  one evidence-grounded research lifecycle — Discover, Investigate,
+  Monitor. User-visible branding changed throughout (page title, wordmark,
+  tagline, footer, rule-based texts, Sentinel notifications, the Discord
+  webhook message prefix and username, the AI-results export). Naming
+  only: no functionality changed by the rename. API routes and function
+  names are unchanged, and the existing `poolscout_*` localStorage keys
+  were deliberately kept, so data stored in a browser before the rename
+  keeps working. Live demo URL, demo video and screenshots are unchanged
+  and still show the old name.
+- **Sentinel alerts trigger an AI investigation** (`POST
+  /api/sentinel/investigate`): warning and critical alerts are
+  investigated automatically by the Research Agent's tools (token
+  overview + pools, main-pool OHLCV, related pool activity, top holders,
+  direct Solana RPC authority read, Python risk engine — chosen per rule),
+  and the alert card gains a five-section report: What changed, What the
+  data shows (each figure with its endpoint, or SAMPLE), Possible
+  explanations (hedged), Unknowns, observation timestamp. Gemini only
+  phrases the report and its draft is rejected for ungrounded figures,
+  advice / prediction, accusatory wording, unhedged causes or an
+  unlabelled SAMPLE report, falling back to a labelled rule-based
+  investigation from the same evidence. Cost bounds: at most one automatic
+  investigation per alert, a 30-minute token + rule cooldown (browser and
+  server), info alerts on request only (Investigate button), every card
+  can re-run, shared AI rate limit, 45 s budget. A failed or rate-limited
+  investigation leaves the alert intact with a note and a retry button.
+  Reports are stored with the alert (50-alert cap kept, report size
+  bounded). Discord delivery unchanged; still page-open monitoring only.
+- **Holder concentration methodology** (Research Agent / Diligence): the
+  raw top-10 figure, the identified LP / pool wallet share (exact match
+  against the token's known pool addresses, or CoinGecko's own wallet
+  label), the known staked share and the unclassified remainder are shown
+  as separate labelled figures. With nothing identified, only the raw
+  figure is shown with a methodology note — no unsupported "adjusted"
+  number. Holder-concentration risk wording now names the figure it is
+  based on (raw vs identified-LP-excluded). The top-holders parser now
+  keeps CoinGecko's `label` field.
+- 41 new offline tests: `tests/test_sentinel_investigate.py` (21),
+  `tests/test_holder_methodology.py` (14), `tests/test_taillens_rebrand.py`
+  (6) — 218 total.
+- Rename, Sentinel investigation and holder methodology by AWS Quick.

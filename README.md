@@ -1,12 +1,23 @@
-# PoolScout
+# TailLens
 
-**Discover. Investigate. Explain.**
+**Discover. Investigate. Monitor.**
 
-PoolScout is an AI-powered Solana research agent for new-pool discovery,
+Other tools discover tokens, score risks or monitor changes. TailLens connects
+all three into one evidence-grounded research lifecycle — Discover,
+Investigate, Monitor.
+
+TailLens is an AI-powered Solana research agent for new-pool discovery,
 token due diligence, evidence-grounded market-move analysis and watchlist
 monitoring, built on top of the CoinGecko API's onchain data (network: `solana`).
+
+> **Formerly PoolScout.** The project was renamed to TailLens on 10 Dec 2026
+> because the old name collides with many same-named hackathon repositories.
+> The rename is naming only — it does not change any functionality. The live
+> demo URL, the demo video and the screenshots below predate the rename and
+> still show the PoolScout name.
+
 **Live demo:** https://poolscout-fawn.vercel.app
-**Demo video (2:57):** https://www.youtube.com/watch?v=ZdCEJn61fTE — recorded on 9 Dec 2026, before the Sentinel tab existed; it walks through the first five tabs (Scout, Diligence, Trends, Share, Summary) and does not show Sentinel.
+**Demo video (2:57):** https://www.youtube.com/watch?v=ZdCEJn61fTE — recorded on 9 Dec 2026, before the Sentinel tab existed and before the rename (it shows the PoolScout name); it walks through the first five tabs (Scout, Diligence, Trends, Share, Summary) and does not show Sentinel.
 **Development log:** see [HACKATHON_CHANGELOG.md](HACKATHON_CHANGELOG.md) — everything was built during the hackathon (1–15 Dec 2026); the project build started 5 Dec 2026.
 
 **Solana positioning:** market data comes from CoinGecko's onchain API
@@ -62,7 +73,10 @@ watched token and raises an alert when one of six rule categories fires:
 liquidity drop / large liquidity removal, price move, top-10 holder
 concentration, holder count, mint/freeze authority change, and sell-heavy
 recent trading. Severity is decided by Python rules; Gemini only writes
-the alert briefing, with a labelled rule-based fallback. Checks run on
+the alert briefing, with a labelled rule-based fallback. Warning and
+critical alerts are then **investigated automatically** by the Research
+Agent's tools, which attach an evidence-based report to the alert (info
+alerts can be investigated on request). Checks run on
 demand or automatically every 5, 15 or 30 minutes **while the page is
 open** — Sentinel is not a 24/7 or background monitor. See "Sentinel".
 
@@ -89,8 +103,8 @@ Then open `http://localhost:8000` in a browser.
 ### Docker
 
 ```bash
-docker build -t poolscout .
-docker run --rm -p 8000:8000 --env-file .env poolscout
+docker build -t taillens .
+docker run --rm -p 8000:8000 --env-file .env taillens
 ```
 
 ### Tests
@@ -100,12 +114,12 @@ pip install pytest
 python -m pytest -q          # or: python -m unittest discover -s tests -v
 ```
 
-The suite has 177 offline tests in `tests/` (CoinGecko, Solana RPC and
+The suite has 218 offline tests in `tests/` (CoinGecko, Solana RPC and
 Gemini are stubbed — nothing touches the network).
 
 ## Configuration
 
-PoolScout is configured entirely through environment variables — no key is
+TailLens is configured entirely through environment variables — no key is
 ever hardcoded or committed:
 
 | Variable | Meaning |
@@ -125,7 +139,7 @@ Base URL / header selection:
   → `https://api.coingecko.com/api/v3`, no auth header (public access)
 
 If a live call fails for any reason (no key, invalid key, rate limit,
-network error, unexpected response shape), PoolScout automatically falls
+network error, unexpected response shape), TailLens automatically falls
 back to realistic, clearly-labelled **SAMPLE MODE** data rather than
 crashing or showing a blank page.
 
@@ -133,7 +147,7 @@ crashing or showing a blank page.
 
 All endpoint paths live in one config block (`ENDPOINTS`) at the top of
 `app/coingecko.py` so they're easy to audit or fix against
-docs.coingecko.com. PoolScout calls these 14 endpoints, always on the
+docs.coingecko.com. TailLens calls these 14 endpoints, always on the
 `solana` network where a network applies:
 
 | Endpoint | Drives |
@@ -154,12 +168,12 @@ docs.coingecko.com. PoolScout calls these 14 endpoints, always on the
 | `GET /onchain/networks/solana/pools/{address}` | Sentinel: current main-pool liquidity (and a labelled price fallback) |
 
 CoinGecko's onchain endpoints return a JSON:API-style `{data, included}`
-shape. PoolScout parses this defensively throughout — if an attribute is
+shape. TailLens parses this defensively throughout — if an attribute is
 missing, the UI shows `n/a` instead of crashing.
 
 ## How Solana is used
 
-PoolScout is Solana-only: every CoinGecko onchain call is pinned to
+TailLens is Solana-only: every CoinGecko onchain call is pinned to
 `network = "solana"` in `app/coingecko.py`. The Scout tab surfaces pools on
 Solana DEXs (new and trending), and the Diligence tab accepts a
 user-supplied **Solana token address** (an SPL token mint address) and
@@ -195,7 +209,7 @@ Shown next to every pool in the Scout tab, and implemented in
 
 ## Research agent
 
-`POST /api/agent` runs the PoolScout research agent on one token address.
+`POST /api/agent` runs the TailLens research agent on one token address.
 When `GEMINI_API_KEY` is configured, the agent runs as a **Gemini
 function-calling loop**: the model plans the investigation itself, chooses
 and orders the tools below, may batch independent calls in one turn, and
@@ -213,7 +227,26 @@ executed tool is listed in the report's step trace.
 
 The report presents **Risk signals**, **Positive signals** and
 **Unknowns** separately, with a **Data Confidence** rating kept apart from
-the risk score (missing data is unknown, not automatically risky). If the
+the risk score (missing data is unknown, not automatically risky).
+
+**Holder concentration — methodology.** Instead of one unexplained top-10
+figure, the report shows four separately labelled figures: the **raw top-10
+holder concentration** (as returned by CoinGecko), the **identified LP /
+pool wallet share** within the top 10, the **known staked share** and the
+**unclassified remainder**. LP / pool wallets are identified only
+deterministically — a top-holder address that exactly equals one of the
+token's known pool addresses (from the token-pools data the agent already
+fetches), or a wallet that CoinGecko's own top-holders payload labels as a
+pool / LP (or staking) wallet, cited as CoinGecko-labelled. Wallet types are
+never guessed. When neither method identifies anything, only the raw figure
+is shown, with a note that it includes any LP / staking wallets and that
+adjusted concentration cannot be established from the available data. Every
+risk line that cites holder concentration names the figure it is based on
+(raw top-10, or top-10 excluding identified LP / pool wallets) and keeps the
+hedge that top wallets may include LP or exchange wallets. Note: on Solana,
+pool reserves usually sit in token accounts owned by the pool program, so an
+exact pool-address match is often not possible — in that case the raw
+figure and the methodology note are what you will see. If the
 function-calling loop is unavailable (no key, an API failure, or a 35 s
 budget overrun), the agent falls back to a deterministic pipeline that
 collects the same data — with the independent collectors running in
@@ -274,7 +307,7 @@ never invented values — and no network calls are made in SAMPLE mode.
 ## Sentinel
 
 The Sentinel tab monitors a watchlist of up to 20 tokens for changes in
-public onchain data. **Monitoring runs only while the PoolScout page is
+public onchain data. **Monitoring runs only while the TailLens page is
 open in your browser** — there is no server-side scheduler and no 24/7 or
 background monitoring; closing the tab stops it.
 
@@ -297,6 +330,29 @@ How a check works:
    or prediction language, uses accusatory wording, or states a cause as
    fact, and is then replaced by a labelled rule-based list of the fired
    events. Without `GEMINI_API_KEY` the rule-based text is used directly.
+4. **AI investigation.** Warning and critical alerts then trigger
+   `POST /api/sentinel/investigate`, which reuses the Research Agent's tools
+   to fetch **fresh** data for the token — token overview and pools, main-pool
+   OHLCV, related pool activity, top holders (with the holder methodology
+   above) and the direct Solana RPC authority read, chosen per rule — runs the
+   Python risk engine, and attaches a report with five sections: **What
+   changed** (the Sentinel event and its figures), **What the data shows**
+   (every figure listed with the endpoint it came from, or labelled SAMPLE),
+   **Possible explanations** (always hedged — correlation is not causation),
+   **Unknowns** and the **observation timestamp**. Gemini may only phrase the
+   report from the tool payloads; a draft is rejected if it quotes a figure
+   not in those payloads, gives advice or a prediction, uses accusatory
+   wording ("rug", "scam", "manipulation", …), states a cause as fact, or
+   (in SAMPLE mode) fails to say the figures are SAMPLE data — and a clearly
+   labelled rule-based investigation built from the same evidence is shown
+   instead. Cost is bounded: at most one automatic investigation per alert,
+   a 30-minute cooldown for the same token + rule (enforced in the browser
+   and on the server), info-level alerts (sell pressure) only on request via
+   an **Investigate** button, a fixed rule-driven tool set with a 45 s budget,
+   and the shared AI rate limit. Every alert card can re-run its
+   investigation. A failed or rate-limited investigation leaves the alert
+   itself untouched, with a short note and the retry button. The Discord
+   webhook message is unchanged (it does not include the investigation).
 
 The six rule categories (thresholds from `GET /api/sentinel/rules`):
 
@@ -320,8 +376,12 @@ Delivery and storage:
   alerts are posted from your browser to that webhook only. Leave it empty
   to disable.
 - The watchlist (with each token's baseline and last snapshot), the alert
-  history (last 50 alerts) and these settings are stored **locally in your
-  browser** (localStorage); "Clear stored data" removes them too.
+  history (last 50 alerts, each with its investigation report, bounded in
+  size) and these settings are stored **locally in your browser**
+  (localStorage); "Clear stored data" removes them too. The localStorage
+  keys keep their original `poolscout_*` names, so data stored before the
+  rename keeps working; the one new key (investigation cooldowns) is
+  `taillens_sentinel_invest_cooldown`.
 
 Alerts describe observed changes in public onchain data. They are not
 accusations and not investment advice.
@@ -330,10 +390,16 @@ accusations and not investment advice.
 
 - Scores are a single-point-in-time snapshot of public market data.
 - Holder concentration and mint/freeze authority are shown when CoinGecko
-  reports them for a token, and listed as Unknowns when it does not.
+  reports them for a token, and listed as Unknowns when it does not. The
+  top-10 holder figure includes any LP, staking or exchange wallets unless
+  they can be identified deterministically (see "Holder concentration —
+  methodology").
+- Sentinel investigations explain an alert with possible, hedged
+  explanations from public data; they cannot establish who caused a change
+  or why.
 - Sentinel monitors only while the page is open; it can miss changes that
   happen and revert between two checks.
-- PoolScout does not audit contract code and does not execute trades.
+- TailLens does not audit contract code and does not execute trades.
   Nothing here is investment advice.
 
 Score is clamped to 0–100. Verdicts:
@@ -350,7 +416,7 @@ Score is clamped to 0–100. Verdicts:
 - `POST /api/share/explain` — `{metric, coins}` → Gemini investigation summary for the Share comparison (rule-based fallback)
 - `GET /api/scout?limit=` — `{mode: "live"|"sample", pools: [...], feed_target, exhausted}`; `limit` grows the feed in blocks of 50 (50 / 100 / 150 / 200, default 50; values between blocks round up, above 200 clamp to 200)
 - `POST /api/trends/explain` — `{addresses, metric, range}` → Gemini investigation summary of the selected Trends pools (rule-based fallback)
-- `POST /api/agent` — `{token_address}` → research-agent report (tool steps, risk / positive / unknown signals, data confidence, explanation)
+- `POST /api/agent` — `{token_address}` → research-agent report (tool steps, risk / positive / unknown signals, data confidence, holder-concentration methodology, explanation)
 - `GET /api/diligence/{token_address}` — `{mode, token_address, memo}` where
 every memo field is `{value, source}`, or a clear error JSON if the token
 can't be resolved
@@ -358,6 +424,7 @@ can't be resolved
 - `GET /api/sentinel/check?address=` — one Sentinel snapshot of a token (every section with endpoint + source, or unavailable with the reason; never a 500)
 - `POST /api/sentinel/diff` — `{baseline, last, current}` → the fired events, the skipped rules with reasons, and the top severity (pure rule function)
 - `POST /api/sentinel/explain` — `{token, mode, events}` → the alert briefing (`summary_mode`: `gemini` or `rule-based`), severity from the rules
+- `POST /api/sentinel/investigate` — `{token, mode, events, trigger: "auto"|"manual", alert_checked_at?}` → `{status: "ok", investigation}` with the five-section report (`sections`), the sourced `evidence`, `holder_concentration`, tool `steps` and `summary_mode` (`gemini` or `rule-based`); `{status: "skipped", reason: "cooldown"}` for a repeat automatic run; 400 for an automatic run on an info-only alert; 429 when the AI rate limit is reached
 - `GET /healthz` — `{"ok": true}`
 
 Quick checks against the live deployment (BONK as the example token):
