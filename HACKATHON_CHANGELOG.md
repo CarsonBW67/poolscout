@@ -426,3 +426,10 @@ to verify against the git history of this repository.
   `tests/test_holder_methodology.py` (14), `tests/test_taillens_rebrand.py`
   (6) — 218 total.
 - Rename, Sentinel investigation and holder methodology by AWS Quick.
+- **Gemini retry + fallback-model resilience** (by AWS Quick): all Gemini
+  calls share one path — HTTP 429 / 5xx and timeouts get one jittered
+  same-model retry, then the next model, inside each endpoint's existing
+  deadline; 400 / 401 / 403 fail fast to the labelled rule-based fallback;
+  the answering model is named; grounding checks, rate limits and cooldowns
+  unchanged. 29 new offline tests in `tests/test_gemini_resilience.py`
+  (249 total).

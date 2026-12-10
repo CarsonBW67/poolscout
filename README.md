@@ -114,7 +114,7 @@ pip install pytest
 python -m pytest -q          # or: python -m unittest discover -s tests -v
 ```
 
-The suite has 218 offline tests in `tests/` (CoinGecko, Solana RPC and
+The suite has 249 offline tests in `tests/` (CoinGecko, Solana RPC and
 Gemini are stubbed — nothing touches the network).
 
 ## Configuration
@@ -251,7 +251,10 @@ function-calling loop is unavailable (no key, an API failure, or a 35 s
 budget overrun), the agent falls back to a deterministic pipeline that
 collects the same data — with the independent collectors running in
 parallel — and the summary falls back further to a clearly labelled
-rule-based text when Gemini cannot be reached. Set `GEMINI_API_KEY` in
+rule-based text when Gemini cannot be reached. Transient Gemini errors
+(HTTP 429 / 5xx, timeouts) first get one short retry and then the next
+model in the list, inside the same request deadline, and the model that
+answered is named in the step trace. Set `GEMINI_API_KEY` in
 the environment to enable the AI agent.
 
 ## AI Summary
