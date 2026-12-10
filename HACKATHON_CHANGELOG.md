@@ -321,3 +321,65 @@ to verify against the git history of this repository.
 - Demo v9 recorded: one-take screen recording (1080p, 60 fps,
   2:57) covering all five tabs with a live Gemini-written Summary
   and Drivers investigation on camera.
+
+## 2026-12-10 — Sentinel tab, 200-pool feed, Summary depth 200, review fixes
+
+- New **Sentinel** tab (sixth view): a watchlist monitor for up to 20
+  tokens that runs **only while the page is open** — no server-side
+  scheduler, no 24/7 or background monitoring. Each check
+  (`GET /api/sentinel/check`) snapshots the main-pool liquidity, price,
+  top-10 holder share, holder count, mint / freeze authority (direct
+  Solana RPC read), recent liquidity events and recent trades, every
+  section with its endpoint and source or marked unavailable with the
+  reason. One pure Python function (`POST /api/sentinel/diff`) compares
+  the baseline, the last check and the current check across six rule
+  categories — liquidity drop / large removal, price move, top-10
+  concentration, holder count, mint/freeze authority change, sell-heavy
+  recent trades — and decides severity; rules with missing data are
+  skipped with a reason, never guessed. Gemini only writes the alert
+  briefing (`POST /api/sentinel/explain`), checked for grounding, advice,
+  accusatory wording and unhedged causes, with a labelled rule-based
+  fallback. Thresholds are exposed by `GET /api/sentinel/rules`.
+  Auto-check every 5 / 15 / 30 minutes, browser notifications and an
+  optional user-provided Discord webhook for warning and critical
+  alerts; watchlist, alert history (last 50) and settings are stored
+  locally in the browser. Five new CoinGecko onchain endpoints
+  (pool liquidity events, token trades, holders chart, simple token
+  price, pool state) bring the total to 14. Tests:
+  `tests/test_sentinel.py` (34).
+- **Scout feed grows to 200 pools:** paging past the last loaded page
+  loads the next block of 50 (`GET /api/scout?limit=`, blocks of
+  50 / 100 / 150 / 200); the first 50 pools are unchanged. Tests:
+  `tests/test_feed_growth.py` (18).
+- **Summary analysis depth up to 200:** Top 10 / 20 / 50 / 100 / 150 /
+  200 presets plus a custom count; a depth above 50 rounds up to the
+  next block of 50 and ranks over the grown feed, while "My picks" stays
+  capped at 50. Tests: `tests/test_summary_depth.py` (21).
+- Fixes from an external code review of Sentinel:
+  - **P1 — undated remove-liquidity events:** a remove event now counts
+    toward the large-removal check only when it has a valid timestamp
+    strictly newer than the last check. Events with a missing or invalid
+    timestamp (or a last check without a valid timestamp) are excluded
+    and reported under `skipped`, so they can no longer re-trigger the
+    alert on every check; the %-drop part of the rule still evaluates.
+    Naive timestamps are read as UTC instead of failing the comparison.
+  - **P1 — authority change back to the baseline value:** mint / freeze
+    authority change detection now compares the last check with the
+    current one, so A → B and B → A both fire (CRITICAL) while A → A and
+    B → B stay silent; the baseline value stays in the message and
+    evidence as context. With no usable last check (unavailable, or a
+    different data mode) the rule compares against the baseline as
+    before, and the first change after the baseline keeps its original
+    wording. The rule's published description was updated to match.
+  - **P2 — auto-check timer:** the fixed-rate interval timer was replaced
+    by a self-rescheduling `setTimeout` armed after each check cycle
+    finishes, so the gap between cycles is the selected interval and the
+    displayed next-check time is the real one. The in-flight guard still
+    prevents overlapping cycles, and stopping auto-check or changing the
+    interval cancels the pending timeout without leaving orphaned timers.
+- 24 new offline tests in `tests/test_sentinel_fixes.py` (177 total).
+- README and changelog brought up to date with the six-view product
+  (Sentinel section and endpoints, 14 CoinGecko endpoints, feed and
+  Summary depth to 200, test count). The demo video predates Sentinel
+  and is described as such; screenshots are unchanged.
+- Fix round and documentation by AWS Quick.

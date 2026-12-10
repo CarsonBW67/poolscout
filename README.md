@@ -3,10 +3,10 @@
 **Discover. Investigate. Explain.**
 
 PoolScout is an AI-powered Solana research agent for new-pool discovery,
-token due diligence and evidence-grounded market-move analysis, built on
-top of the CoinGecko API's onchain data (network: `solana`).
+token due diligence, evidence-grounded market-move analysis and watchlist
+monitoring, built on top of the CoinGecko API's onchain data (network: `solana`).
 **Live demo:** https://poolscout-fawn.vercel.app
-**Demo video (2:57):** https://www.youtube.com/watch?v=ZdCEJn61fTE
+**Demo video (2:57):** https://www.youtube.com/watch?v=ZdCEJn61fTE — recorded on 9 Dec 2026, before the Sentinel tab existed; it walks through the first five tabs (Scout, Diligence, Trends, Share, Summary) and does not show Sentinel.
 **Development log:** see [HACKATHON_CHANGELOG.md](HACKATHON_CHANGELOG.md) — everything was built during the hackathon (1–15 Dec 2026); the project build started 5 Dec 2026.
 
 **Solana positioning:** market data comes from CoinGecko's onchain API
@@ -14,11 +14,14 @@ top of the CoinGecko API's onchain data (network: `solana`).
 verified **directly against Solana RPC** (`getAccountInfo` on the mint
 account) — see "How Solana is used".
 
-It has five views, plus a per-token detail page:
+It has six views, plus a per-token detail page:
 - **Scout** — pulls new and trending Solana pools from CoinGecko (the
-feed merges several pages of each source, de-duplicated, into 50 pools),
-scores each one against a transparent set of risk rules, and shows a daily brief
-with the exact reasons for every score. Verdicts describe observed risk
+feed merges several pages of each source, de-duplicated, into the first 50
+pools), scores each one against a transparent set of risk rules, and shows a daily brief
+with the exact reasons for every score. The feed grows on demand: paging
+past the last loaded page loads the next block of 50 pools
+(`/api/scout?limit=`), up to 200 pools; the first 50 are unchanged.
+Verdicts describe observed risk
 signals (lower / mixed / higher) from public market data — they are
 research signals, not investment advice.
 - **Diligence** — paste any Solana token address and get a one-page memo:
@@ -43,7 +46,8 @@ coin counts as 100% and hovering shows exact figures. A frosted-glass
 switch flips the metric between market share (liquidity) and value
 (price), and an AI investigation button summarises the comparison.
 - **Summary** — an AI summary over the most outstanding coins in the
-current Scout feed (Top 10, 20, 50 or a custom count; server-ranked from
+current Scout feed (analysis depth Top 10, 20, 50, 100, 150 or 200, or a
+custom count up to 200; server-ranked from
 a computed stats pack: biggest 24h
 gainers and decliners, highest 24h volume, highest liquidity, highest
 Scout score), each shown with a "why it was picked" chip. "My picks"
@@ -53,6 +57,15 @@ same saved likes and imports, max 50). A compact stats table comes first
 and 7D OHLCV trend direction); "Generate AI summary" then writes
 Standouts / Trends / Watch-outs from those figures only, labelled as
 Gemini-written or rule-based.
+- **Sentinel** — a watchlist monitor (up to 20 tokens) that re-checks each
+watched token and raises an alert when one of six rule categories fires:
+liquidity drop / large liquidity removal, price move, top-10 holder
+concentration, holder count, mint/freeze authority change, and sell-heavy
+recent trading. Severity is decided by Python rules; Gemini only writes
+the alert briefing, with a labelled rule-based fallback. Checks run on
+demand or automatically every 5, 15 or 30 minutes **while the page is
+open** — Sentinel is not a 24/7 or background monitor. See "Sentinel".
+
 Every number on screen is either a live CoinGecko API response or, when no
 live data is available, built-in **SAMPLE** data clearly labelled with a
 banner: "SAMPLE DATA — add a CoinGecko API key for live data". The one
@@ -79,6 +92,16 @@ Then open `http://localhost:8000` in a browser.
 docker build -t poolscout .
 docker run --rm -p 8000:8000 --env-file .env poolscout
 ```
+
+### Tests
+
+```bash
+pip install pytest
+python -m pytest -q          # or: python -m unittest discover -s tests -v
+```
+
+The suite has 177 offline tests in `tests/` (CoinGecko, Solana RPC and
+Gemini are stubbed — nothing touches the network).
 
 ## Configuration
 
@@ -108,10 +131,10 @@ crashing or showing a blank page.
 
 ## How the CoinGecko API is used
 
-All endpoint paths live in one config block at the top of
+All endpoint paths live in one config block (`ENDPOINTS`) at the top of
 `app/coingecko.py` so they're easy to audit or fix against
-docs.coingecko.com. PoolScout calls these onchain endpoints, always on the
-`solana` network:
+docs.coingecko.com. PoolScout calls these 14 endpoints, always on the
+`solana` network where a network applies:
 
 | Endpoint | Drives |
 |----------|--------|
@@ -119,7 +142,16 @@ docs.coingecko.com. PoolScout calls these onchain endpoints, always on the
 | `GET /onchain/networks/solana/trending_pools` | The Scout tab's "trending pools" feed (merged with new pools) |
 | `GET /onchain/networks/solana/tokens/{address}/info` | Diligence memo: name, symbol, description, websites, GT score |
 | `GET /onchain/networks/solana/tokens/{address}` | Diligence memo: price, market cap, FDV, liquidity, 24h volume |
-| `GET /onchain/networks/solana/tokens/{address}/pools` | Diligence memo: pool age, pools found for the token |
+| `GET /onchain/networks/solana/tokens/{address}/pools` | Diligence memo: pool age, pools found for the token; Import; Sentinel main-pool resolution |
+| `GET /onchain/networks/solana/pools/{pool_address}/ohlcv/{timeframe}` | Trends, token detail chart, research agent `get_pool_ohlcv`, Summary 24H / 7D trends |
+| `GET /onchain/networks/solana/tokens/{address}/top_holders` | Research agent `get_top_holders`; Sentinel top-10 holder share |
+| `GET /onchain/categories` | Summary Drivers: `get_category_moves` |
+| `GET /insights` | Summary Drivers: `get_coin_insights` (CoinGecko Coin Insights) |
+| `GET /onchain/networks/solana/pools/{pool_address}/liquidity_events` | Sentinel: recent add / remove-liquidity events on the main pool |
+| `GET /onchain/networks/solana/tokens/{token_address}/trades` | Sentinel: buy / sell split of recent trades |
+| `GET /onchain/networks/solana/tokens/{token_address}/holders_chart` | Sentinel: latest holder count |
+| `GET /onchain/simple/networks/solana/token_price/{addresses}` | Sentinel: current token price |
+| `GET /onchain/networks/solana/pools/{address}` | Sentinel: current main-pool liquidity (and a labelled price fallback) |
 
 CoinGecko's onchain endpoints return a JSON:API-style `{data, included}`
 shape. PoolScout parses this defensively throughout — if an attribute is
@@ -139,9 +171,10 @@ mint account via Solana JSON-RPC (`getAccountInfo`, public mainnet
 endpoint by default, `SOLANA_RPC_URL` to override) and parses the SPL
 Token / Token-2022 mint layout, so mint authority, freeze authority and
 total supply are verified on-chain rather than only through an API. It
-powers `GET /api/solana/{token_address}` and runs as a step of the
+powers `GET /api/solana/{token_address}`, runs as a step of the
 research agent, whose authority signals prefer the RPC result whenever
-it is available.
+it is available, and is re-read on every Sentinel check for the
+mint/freeze authority rule.
 
 ## Risk rules
 
@@ -191,12 +224,15 @@ the environment to enable the AI agent.
 ## AI Summary
 
 `POST /api/summary` powers the Summary tab. The server first computes a
-stats pack — the top N outstanding feed coins (N selectable: 10, 20, 50
-or a custom number up to 50; round-robin over the biggest 24h
+stats pack — the top N outstanding feed coins (analysis depth selectable:
+Top 10, 20, 50, 100, 150 or 200, or a custom number up to 200; a depth
+above 50 rounds up to the next block of 50 and first grows the ranked
+Scout feed to that size; round-robin over the biggest 24h
 gainers/decliners, highest 24h volume, highest liquidity and highest
-Scout score), or a custom selection sent as
+Scout score), or a custom selection (max 50 coins) sent as
 `{selection, addresses?, pools?, ai, top_n?}` — including per-coin 24H and 7D
-OHLCV trend direction and momentum, set-level aggregates and risk signals.
+OHLCV trend direction and momentum (fetched for the first 10 coins; the
+rest show "not loaded"), set-level aggregates and risk signals.
 Only then may Gemini write the Standouts / Trends / Watch-outs prose, and
 only from the pack's formatted figures: the draft is checked for the
 three sections, for any figure not present in the pack, and for advice
@@ -235,11 +271,68 @@ the paragraph is replaced by labelled rule-based inferences, which are
 always hedged. Endpoints a plan doesn't include report "unavailable" —
 never invented values — and no network calls are made in SAMPLE mode.
 
+## Sentinel
+
+The Sentinel tab monitors a watchlist of up to 20 tokens for changes in
+public onchain data. **Monitoring runs only while the PoolScout page is
+open in your browser** — there is no server-side scheduler and no 24/7 or
+background monitoring; closing the tab stops it.
+
+How a check works:
+1. `GET /api/sentinel/check?address=` takes one snapshot of the token:
+   main pool (most liquid), current liquidity, price, top-10 holder share,
+   holder count, mint / freeze authority (direct Solana RPC read), recent
+   liquidity events and recent trades. Every section carries its endpoint
+   and source; a section that fails is marked unavailable with the reason —
+   never fabricated. SAMPLE snapshots are labelled `SAMPLE`, and top
+   holders and authorities are not queried in SAMPLE mode.
+2. The first check records the token's **baseline**. Each later check is
+   sent with the baseline and the last check to `POST /api/sentinel/diff`,
+   one pure Python function that decides which rules fired and their
+   severity. A rule whose data is unavailable is listed under `skipped`
+   with the reason — never guessed.
+3. When an event fires, `POST /api/sentinel/explain` writes a 2–4 sentence
+   briefing. Gemini only phrases the events it is given: the draft is
+   rejected if it quotes a figure not in the alert evidence, uses advice
+   or prediction language, uses accusatory wording, or states a cause as
+   fact, and is then replaced by a labelled rule-based list of the fired
+   events. Without `GEMINI_API_KEY` the rule-based text is used directly.
+
+The six rule categories (thresholds from `GET /api/sentinel/rules`):
+
+| Rule | Fires when | Compares | Severity |
+|------|-----------|----------|----------|
+| Liquidity drop | main-pool liquidity down ≥ 20% since the last check, or one remove-liquidity event ≥ 15% of current pool liquidity (only events with a valid timestamp strictly after the last check count; undated events are excluded and reported under `skipped`) | last check | warning; critical at ≥ 40% drop |
+| Price move | price up or down ≥ 25% | last check | warning |
+| Holder concentration up | top-10 holder share up ≥ 5 percentage points | baseline (fires once when crossed) | warning |
+| Holder count down | holder count down ≥ 10% | baseline (fires once when crossed) | warning |
+| Mint/freeze authority changed | mint or freeze authority differs from the last check, including a return to the baseline value (baseline kept as context; compared with the baseline when the last check is unavailable) | last check | critical |
+| Recent trades skew to sells | sells ≥ 70% of the USD volume of the last 20 trades (needs at least 5 trades; describes trade flow only) | now (fires once when crossed) | info |
+
+Delivery and storage:
+- **Auto-check** every 5, 15 or 30 minutes while the page is open (or
+  "Check all now"). Tokens are checked one at a time, cycles never
+  overlap, and the next cycle starts one full interval after the previous
+  one finished.
+- **Browser notifications** (after you grant permission) for warning and
+  critical alerts.
+- **Optional Discord webhook** that you provide: warning and critical
+  alerts are posted from your browser to that webhook only. Leave it empty
+  to disable.
+- The watchlist (with each token's baseline and last snapshot), the alert
+  history (last 50 alerts) and these settings are stored **locally in your
+  browser** (localStorage); "Clear stored data" removes them too.
+
+Alerts describe observed changes in public onchain data. They are not
+accusations and not investment advice.
+
 ## Limitations
 
 - Scores are a single-point-in-time snapshot of public market data.
 - Holder concentration and mint/freeze authority are shown when CoinGecko
   reports them for a token, and listed as Unknowns when it does not.
+- Sentinel monitors only while the page is open; it can miss changes that
+  happen and revert between two checks.
 - PoolScout does not audit contract code and does not execute trades.
   Nothing here is investment advice.
 
@@ -250,17 +343,21 @@ Score is clamped to 0–100. Verdicts:
 
 ## API endpoints
 
-- `GET /` — the single-page app (Scout / Diligence / Trends / Share / Summary tabs + token detail view)
-- `POST /api/summary` — `{selection, addresses?, pools?, ai, top_n?}` → stats pack for the top N outstanding feed coins (or custom picks) and, when `ai` is true, a Standouts / Trends / Watch-outs / Drivers summary (`summary_mode`: `gemini` or `rule-based`)
+- `GET /` — the single-page app (Scout / Diligence / Trends / Share / Summary / Sentinel tabs + token detail view)
+- `POST /api/summary` — `{selection, addresses?, pools?, ai, top_n?}` → stats pack for the top N outstanding feed coins (depth up to 200) or custom picks (up to 50) and, when `ai` is true, a Standouts / Trends / Watch-outs / Drivers summary (`summary_mode`: `gemini` or `rule-based`)
 - `GET /api/token/{token_address}` — a scored Scout-style pool entry for any token address (powers homepage Import)
 - `GET /api/solana/{token_address}` — direct Solana RPC mint-account read (mint / freeze authority, supply, token program), independent of CoinGecko
 - `POST /api/share/explain` — `{metric, coins}` → Gemini investigation summary for the Share comparison (rule-based fallback)
-- `GET /api/scout` — `{mode: "live"|"sample", pools: [...]}`
+- `GET /api/scout?limit=` — `{mode: "live"|"sample", pools: [...], feed_target, exhausted}`; `limit` grows the feed in blocks of 50 (50 / 100 / 150 / 200, default 50; values between blocks round up, above 200 clamp to 200)
 - `POST /api/trends/explain` — `{addresses, metric, range}` → Gemini investigation summary of the selected Trends pools (rule-based fallback)
 - `POST /api/agent` — `{token_address}` → research-agent report (tool steps, risk / positive / unknown signals, data confidence, explanation)
 - `GET /api/diligence/{token_address}` — `{mode, token_address, memo}` where
 every memo field is `{value, source}`, or a clear error JSON if the token
 can't be resolved
+- `GET /api/sentinel/rules` — the six Sentinel rules with their named thresholds, the auto-check intervals (5 / 15 / 30 min), the watchlist and alert-history limits
+- `GET /api/sentinel/check?address=` — one Sentinel snapshot of a token (every section with endpoint + source, or unavailable with the reason; never a 500)
+- `POST /api/sentinel/diff` — `{baseline, last, current}` → the fired events, the skipped rules with reasons, and the top severity (pure rule function)
+- `POST /api/sentinel/explain` — `{token, mode, events}` → the alert briefing (`summary_mode`: `gemini` or `rule-based`), severity from the rules
 - `GET /healthz` — `{"ok": true}`
 
 Quick checks against the live deployment (BONK as the example token):
@@ -292,12 +389,17 @@ curl -X POST https://poolscout-fawn.vercel.app/api/agent -H 'Content-Type: appli
 ## Project layout
 
 ```
-app/main.py        FastAPI app, routes, and the embedded frontend
+app/main.py        FastAPI app, routes, Sentinel rules, and the embedded frontend
 app/coingecko.py   CoinGecko API client, endpoint config, sample data, fallback logic
+app/solana.py      Direct Solana RPC mint-account read (mint / freeze authority, supply)
 app/scoring.py     Transparent risk scoring rules
+api/index.py       Vercel serverless entry point
+tests/             Offline test suite (stdlib unittest, also collected by pytest)
 requirements.txt
 Dockerfile
+vercel.json
 .env.example
 README.md
+HACKATHON_CHANGELOG.md
 .gitignore
 ```
