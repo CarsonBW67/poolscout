@@ -1,6 +1,6 @@
-"""Direct Solana JSON-RPC reads - PoolScout's native on-chain check.
+"""Direct Solana JSON-RPC reads - TailLens's native on-chain check.
 
-PoolScout's market data comes from the CoinGecko onchain API. This module is
+TailLens's market data comes from the CoinGecko onchain API. This module is
 the one place that talks to Solana itself: it reads a token's mint account
 via getAccountInfo and parses the SPL Token mint layout (the base field
 offsets are identical for the classic Token program and Token-2022), so

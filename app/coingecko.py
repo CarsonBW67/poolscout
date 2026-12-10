@@ -1,5 +1,5 @@
 """
-CoinGecko onchain API client for PoolScout.
+CoinGecko onchain API client for TailLens (formerly PoolScout).
 All endpoint paths used by this project are centralized in the ENDPOINTS
 block below so they are easy to audit/fix against docs.coingecko.com.
 Base URL / auth selection:
@@ -23,7 +23,7 @@ from urllib.parse import quote
 import httpx
 
 # ---------------------------------------------------------------------------
-# CONFIG BLOCK — every CoinGecko onchain endpoint path PoolScout calls.
+# CONFIG BLOCK — every CoinGecko onchain endpoint path TailLens calls.
 # Network is hardcoded to "solana" per the hackathon brief. If CoinGecko
 # changes a path, fix it here only.
 # ---------------------------------------------------------------------------
@@ -188,7 +188,7 @@ def _age_hours_from_created_at(created_at: Optional[str]) -> Optional[float]:
 
 
 def _normalize_pool(pool_obj: dict, source_path: str) -> dict:
-    """Turn one raw CoinGecko onchain pool object into PoolScout's shape."""
+    """Turn one raw CoinGecko onchain pool object into TailLens's pool shape."""
     attributes = pool_obj.get("attributes", {}) if isinstance(pool_obj, dict) else {}
     volume_usd = _attr(attributes, "volume_usd", {}) or {}
     reserve_usd = _to_float(_attr(attributes, "reserve_in_usd"))
@@ -451,11 +451,15 @@ async def fetch_top_holders_live(address: str) -> dict:
     for item in items[:10]:
         if not isinstance(item, dict):
             continue
+        label = item.get("label")
         holders.append(
             {
                 "address": item.get("address"),
                 "amount": _to_float(item.get("amount")),
                 "percentage": _to_float(item.get("percentage")),
+                # P3: CoinGecko's own wallet label (often null or a generic
+                # "Wallet 1"); only used when it names a pool/LP/staking wallet.
+                "label": label.strip()[:60] if isinstance(label, str) and label.strip() else None,
             }
         )
     pcts = [h["percentage"] for h in holders if h["percentage"] is not None]
@@ -547,6 +551,11 @@ async def fetch_coin_insights_live(coin_id: str, days: int = 7, limit: int = 3) 
 # ---------------------------------------------------------------------------
 SENTINEL_EVENTS_LIMIT = 20
 SENTINEL_TRADES_LIMIT = 20
+
+
+def pool_ohlcv_path(pool_address: str, timeframe: str) -> str:
+    """P1: the exact OHLCV endpoint path, used to label investigation evidence."""
+    return ENDPOINTS["pool_ohlcv"].format(pool_address=_q(pool_address), timeframe=_q(timeframe))
 
 
 def sentinel_paths(token_address: str, pool_address: Optional[str] = None) -> dict[str, Optional[str]]:

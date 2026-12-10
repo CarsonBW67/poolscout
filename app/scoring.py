@@ -1,5 +1,5 @@
 """
-Transparent risk scoring rules for PoolScout.
+Transparent risk scoring rules for TailLens.
 Score starts at 100 and deducts points for each risk signal present on a
 pool. Every deduction is also returned as a human-readable reason string so
 the UI can show exactly why a pool received its score. These rules are

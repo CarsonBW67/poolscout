@@ -1,5 +1,6 @@
 """
-PoolScout — Solana new-pool risk scout + token due-diligence agent powered by
+TailLens (formerly PoolScout) — Solana token research lifecycle: Discover,
+Investigate, Monitor. New-pool risk scout + token due-diligence agent powered by
 the CoinGecko API (onchain data, network "solana").
 Built for the Superteam Earn "Long Tail: AI Agents with CoinGecko Data"
 hackathon, starting 1 Dec 2026.
@@ -58,10 +59,11 @@ from app.coingecko import (
     get_sample_token_trades,
     sentinel_paths,
     sentinel_unavailable,
+    pool_ohlcv_path,
 )
 from app.scoring import score_pool
 
-app = FastAPI(title="PoolScout")
+app = FastAPI(title="TailLens")
 
 # ---------------------------------------------------------------------------
 # Frontend — single-page app, light UI, six tabs (Scout / Diligence / Trends / Share / Summary / Sentinel).
@@ -71,7 +73,7 @@ INDEX_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>PoolScout — Solana Risk Scout</title>
+<title>TailLens — Discover, Investigate, Monitor Solana Tokens</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -1184,6 +1186,29 @@ nav.tabs button.active .sentinel-tab-badge { background: #fff8f6; color: var(--r
 #tab-sentinel .sn-delivery { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
 #tab-sentinel .sn-delivery input[type="text"] { flex: 1 1 280px; width: auto; min-width: 0; padding: 8px 14px; border-radius: 999px; font-size: 12.5px; }
 #tab-sentinel .sn-empty { color: var(--muted); text-align: center; padding: 22px 10px; font-size: 13px; line-height: 1.6; }
+/* P1: Sentinel alert investigation section (glass card inside the alert card).
+   Design invariant: no blue focus/press outline - press = neutral inset shadow, keyboard focus = grey ring. */
+#tab-sentinel .sn-inv { margin-top: 8px; padding: 9px 11px; border-radius: 12px; background: rgba(255,255,255,0.5); border: 1px solid rgba(255,255,255,0.85); box-shadow: inset 0 1px 0 rgba(255,255,255,0.7); }
+#tab-sentinel .sn-inv-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
+#tab-sentinel .sn-inv-head .sn-row-actions { margin-left: auto; }
+#tab-sentinel .sn-inv-sec { margin: 7px 0 0; }
+#tab-sentinel .sn-inv-sec h5 { margin: 0 0 2px; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+#tab-sentinel .sn-inv-sec p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; font-size: 12px; }
+#tab-sentinel .sn-inv-note { margin-top: 6px; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+#tab-sentinel .sn-inv-loading { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 12px; color: var(--muted); }
+#tab-sentinel .sn-inv-pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); animation: snInvPulse 1.1s ease-in-out infinite; }
+@keyframes snInvPulse { 0%, 100% { opacity: 0.3; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.1); } }
+@media (prefers-reduced-motion: reduce) { #tab-sentinel .sn-inv-pulse { animation: none; } }
+#tab-sentinel .sn-inv .action-pill:focus { outline: none; }
+#tab-sentinel .sn-inv .action-pill:focus-visible { outline: 2px solid rgba(107, 114, 128, 0.65); outline-offset: 2px; }
+#tab-sentinel .sn-inv .action-pill:active { outline: none; box-shadow: inset 0 2px 6px rgba(31, 41, 55, 0.18); }
+/* P3: holder concentration methodology block in the Research Agent report */
+.agent-holders { margin: 12px 0; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.5); border: 1px solid rgba(255,255,255,0.85); font-size: 12.5px; }
+.agent-holders-head { font-weight: 700; margin-bottom: 6px; }
+.agent-holders .hm-row { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border-bottom: 1px dashed rgba(31,27,16,0.1); }
+.agent-holders .hm-val { font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.agent-holders .hm-src { color: var(--muted); font-size: 11px; font-weight: 400; }
+.agent-holders .hm-note { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 </style>
 </head>
 <body>
@@ -1196,13 +1221,13 @@ nav.tabs button.active .sentinel-tab-badge { background: #fff8f6; color: var(--r
 <path d="M20,78 C8,42 46,10 90,9 C136,8 172,24 176,58 C180,96 140,122 90,120 C46,118 24,112 20,78 Z" fill="none" stroke="#e8463f" stroke-width="6" stroke-linecap="round"/>
 <path d="M25,72 C16,44 50,16 88,15 C128,14 158,27 163,54" fill="none" stroke="#e8463f" stroke-width="6" stroke-linecap="round" fill-opacity="0"/>
 </svg>
-<span class="word-pool">Pool</span><span class="word-scout">Scout</span>
+<span class="word-pool">Tail</span><span class="word-scout">Lens</span>
 </span>
 <svg class="underline-stroke" viewBox="0 0 440 34" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 <path d="M4,18 C70,30 150,6 220,16 C290,26 370,6 436,18" fill="none" stroke="#e8b23d" stroke-width="8" stroke-linecap="round" fill-opacity="0"/>
 </svg>
 </h1>
-<p class="hero-tagline">Solana new-pool risk scout &amp; token due-diligence agent.</p>
+<p class="hero-tagline">Discover, Investigate, Monitor &mdash; one evidence-grounded research lifecycle for Solana tokens.</p>
 </div>
 <div class="hero-panel">
 <div class="hero-stats" id="hero-stats">
@@ -1440,6 +1465,7 @@ nav.tabs button.active .sentinel-tab-badge { background: #fff8f6; color: var(--r
 <div class="sn-grid">
 <div class="table-wrap sn-card">
 <div class="sn-card-head"><h3>Alerts</h3><span class="sn-row-actions"><button class="action-pill" type="button" onclick="sentinelClearAlerts()">Clear alerts</button></span></div>
+<p class="muted" style="margin:0 0 8px;font-size:12px;">Warning and critical alerts are investigated automatically with the Research Agent tools (once per alert; the same token and rule at most every 30 minutes). Info alerts are investigated on request. Every alert can be re-investigated.</p>
 <div class="sn-alerts" id="sentinel-alerts"><div class="sn-empty">No alerts yet. Alerts appear here when a check crosses a rule threshold.</div></div>
 </div>
 <div class="table-wrap sn-card">
@@ -1513,7 +1539,7 @@ nav.tabs button.active .sentinel-tab-badge { background: #fff8f6; color: var(--r
 </div>
 </main>
 <footer>
-PoolScout — built for the Superteam Earn "Long Tail: AI Agents with CoinGecko Data" hackathon.
+TailLens — Discover, Investigate, Monitor. Built for the Superteam Earn "Long Tail: AI Agents with CoinGecko Data" hackathon.
 Every figure above is sourced live from CoinGecko's onchain API, or clearly marked SAMPLE.
 </footer>
 <!-- v3 overlays: cursor light, chart tooltip, toast, Filters panel, confirm dialog, right-edge buttons, AI results panel -->
@@ -2132,7 +2158,7 @@ pageState.scout.page = 1;
 refreshAllLists();
 } catch (err) {
 status.textContent = 'Failed to load scout data.';
-body.innerHTML = '<tr class="empty-row"><td colspan="10" class="empty-state"><span class="big-icon">⚠️</span>Could not reach the PoolScout backend. ' + escHtml(err) + '</td></tr>';
+body.innerHTML = '<tr class="empty-row"><td colspan="10" class="empty-state"><span class="big-icon">⚠️</span>Could not reach the TailLens backend. ' + escHtml(err) + '</td></tr>';
 }
 }
 function updateHeroStats(data) {
@@ -3394,7 +3420,7 @@ function agentNotes(pool, rs) {
     obs = 'Score ' + rs.score + ' (' + rs.verdict + '). No deductions under the currently selected criteria.';
     interp = 'No strong risk signals appear in the available market data for this pool.';
   }
-  const limits = 'This Scout score is a single-point-in-time snapshot of public market data (liquidity, pool age, volume and buy/sell activity). Run the Research Agent below for holder concentration and mint/freeze authority checks; PoolScout does not audit contract code.';
+  const limits = 'This Scout score is a single-point-in-time snapshot of public market data (liquidity, pool age, volume and buy/sell activity). Run the Research Agent below for holder concentration and mint/freeze authority checks; TailLens does not audit contract code.';
   return '<div class="agent-notes"><div class="agent-notes-title">Agent notes</div>' +
     '<div><strong>Observation:</strong> ' + obs + '</div>' +
     '<div><strong>Interpretation:</strong> ' + interp + '</div>' +
@@ -3444,6 +3470,26 @@ async function runAgent() {
     btn.textContent = 'Run AI investigation';
   }
 }
+// P3: holder concentration with its methodology - raw figure, identified LP /
+// pool share, known staked share and the unclassified remainder, each as a
+// separate labelled figure. No adjusted figure is shown unless the backend
+// identified LP / staking wallets deterministically.
+function holderMethodRows(hc) {
+  const pct = v => Number(v).toFixed(2) + '%';
+  const methods = arr => (arr || []).map(w => w.method).filter((m, i, a) => a.indexOf(m) === i).join(' + ');
+  return [
+    ['Raw top-10 holder concentration', pct(hc.raw_top10_pct), hc.raw_source || ''],
+    ['Identified LP / pool wallets within the top 10', hc.lp_share_pct != null ? pct(hc.lp_share_pct) : 'none identified', hc.lp_share_pct != null ? (hc.lp_wallets || []).length + ' wallet(s) · ' + methods(hc.lp_wallets) : ''],
+    ['Known staked share', hc.staked_share_pct != null ? pct(hc.staked_share_pct) : 'not identified in the data', hc.staked_share_pct != null ? 'CoinGecko-labelled' : ''],
+    ['Unclassified remainder', hc.unclassified_pct != null ? pct(hc.unclassified_pct) : 'not established', hc.unclassified_pct != null ? 'raw minus identified LP / staked' : 'no LP / staking wallet could be identified']
+  ];
+}
+function holderMethodHtml(hc) {
+  if (!hc || hc.raw_top10_pct == null) return '';
+  return '<div class="agent-holders"><div class="agent-holders-head">Holder concentration — methodology</div>' +
+    holderMethodRows(hc).map(r => '<div class="hm-row"><span>' + escHtml(r[0]) + '</span><span class="hm-val">' + escHtml(r[1]) + (r[2] ? ' <span class="hm-src">' + escHtml(r[2]) + '</span>' : '') + '</span></div>').join('') +
+    '<p class="hm-note">' + escHtml(hc.methodology || '') + '</p></div>';
+}
 function agentMarkdown(d, tokenName) {
   const conf = d.data_confidence || {};
   const sig = d.signals || {};
@@ -3453,6 +3499,7 @@ function agentMarkdown(d, tokenName) {
     (d.price_change_24h_pct != null ? ' · **Main pool 24h change:** ' + d.price_change_24h_pct + '%' : '') + NL + NL +
     '### Research summary' + NL + String((d.explanation || {}).text || '').split(NL).filter(l => l.trim()).join(NL + NL) + NL + NL +
     list('Risk signals', sig.risk) + NL + list('Positive signals', sig.positive) + NL + list('Unknowns', sig.unknowns) + NL +
+    (d.holder_concentration && d.holder_concentration.raw_top10_pct != null ? '### Holder concentration — methodology' + NL + holderMethodRows(d.holder_concentration).map(r => '- ' + r[0] + ': ' + r[1] + (r[2] ? ' (' + r[2] + ')' : '')).join(NL) + NL + '- Methodology: ' + d.holder_concentration.methodology + NL + NL : '') +
     '_Tools: ' + (d.steps || []).map(st => st.tool + ' [' + st.status + ']').join(', ') + '_';
 }
 function renderAgentReport(d) {
@@ -3482,6 +3529,7 @@ function renderAgentReport(d) {
   return '<div class="agent-steps">' + stepChips + '</div>' +
     '<div class="agent-meta muted">' + stampHtml(d.generated_at) + ' · Mode: ' + escHtml(d.mode) + ' · Data confidence: <strong>' + escHtml(conf.level || 'n/a') + '</strong> (' + (conf.present ?? 0) + '/' + (conf.total ?? 5) + ' core fields present)' + (d.price_change_24h_pct != null ? ' · Main pool 24h price change: ' + escHtml(d.price_change_24h_pct) + '%' : '') + (d.agent_mode === 'function-calling' ? ' · Planning: Gemini function calling (model-chosen tools)' : '') + '</div>' +
     '<div class="signals-grid">' + sigCol('Risk signals', (d.signals || {}).risk, 'sig-risk') + sigCol('Positive signals', (d.signals || {}).positive, 'sig-pos') + sigCol('Unknowns', (d.signals || {}).unknowns, 'sig-unk') + '</div>' +
+    holderMethodHtml(d.holder_concentration) +
     '<div class="agent-expl"><div class="agent-expl-head">Research summary · ' + explLabel + '</div>' + expl + '</div>';
 }
 function renderDetailScoutRisk(tokenAddress) {
@@ -3988,7 +4036,7 @@ updateApplyCount();
 function fChip(key, id, label, on, extra) { return '<button type="button" class="f-chip' + (on ? ' on' : '') + (extra || '') + '" aria-pressed="' + on + '" onclick="setDraft(' + "'" + key + "','" + id + "'" + ')">' + label + '</button>'; }
 function renderFiltersPanel() {
 const f = filterDraft;
-let h = '<p class="f-note">Applies to every coin list on the site: Scout, Trends, Share and Summary. PoolScout is Solana-only, so there are no chain or exchange selectors.</p>';
+let h = '<p class="f-note">Applies to every coin list on the site: Scout, Trends, Share and Summary. TailLens is Solana-only, so there are no chain or exchange selectors.</p>';
 h += '<div class="f-sec"><div class="f-label">Quick Filters</div><div class="f-row">' + QUICK_FILTERS.map(q => '<button type="button" class="f-chip quick' + (f.quick === q[0] ? ' on' : '') + '" title="' + escHtml(q[3]) + '" aria-pressed="' + (f.quick === q[0]) + '" onclick="setDraft(' + "'quick','" + q[0] + "'" + ')">' + q[1] + ' ' + escHtml(q[2]) + '</button>').join('') + '</div></div>';
 FILTER_SECTIONS.forEach(sec => {
 const sel = f[sec.key] || 'all';
@@ -4147,7 +4195,7 @@ function downloadSelectedAI() {
 const chosen = loadAIStore().filter(r => aiSelected.has(r.id));
 if (!chosen.length) return;
 const now = new Date();
-let md = '# PoolScout — saved AI results' + NL + NL +
+let md = '# TailLens — saved AI results' + NL + NL +
 '- Exported: ' + fmtStampFull(now.toISOString()) + NL +
 '- Results: ' + chosen.length + NL +
 '- Data: CoinGecko onchain API (network: solana); AI text by Google Gemini where labelled, otherwise rule-based. Every figure comes from fetched or computed data.' + NL +
@@ -4162,7 +4210,7 @@ md += NL + '---' + NL + NL + '## ' + r.page + ' — ' + (r.title || '') + NL + N
 const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
 const a = document.createElement('a');
 a.href = URL.createObjectURL(blob);
-a.download = 'poolscout-ai-results-' + now.getFullYear() + pad2(now.getMonth() + 1) + pad2(now.getDate()) + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + pad2(now.getSeconds()) + '.md';
+a.download = 'taillens-ai-results-' + now.getFullYear() + pad2(now.getMonth() + 1) + pad2(now.getDate()) + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + pad2(now.getSeconds()) + '.md';
 document.body.appendChild(a);
 a.click();
 setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
@@ -4173,7 +4221,7 @@ showToast('Downloaded ' + chosen.length + ' AI result(s) as Markdown.', 'ok');
 function openConfirm() {
 lastFocus = document.activeElement;
 loadPersisted();
-document.getElementById('confirm-body').textContent = 'This removes everything PoolScout stored in this browser: ' + importedPools.length + ' imported coin(s), ' + likedKeys.size + ' liked coin(s), ' + loadAIStore().length + ' saved AI result(s) and your display settings. This cannot be undone.';
+document.getElementById('confirm-body').textContent = 'This removes everything TailLens stored in this browser: ' + importedPools.length + ' imported coin(s), ' + likedKeys.size + ' liked coin(s), ' + loadAIStore().length + ' saved AI result(s) and your display settings. This cannot be undone.';
 document.getElementById('confirm-modal').hidden = false;
 setTimeout(() => { const b = document.querySelector('#confirm-modal .btn-ghost'); if (b) b.focus(); }, 30);
 }
@@ -4265,6 +4313,13 @@ initV3();
 const LS_SENTINEL_WATCH_KEY = 'poolscout_sentinel_watchlist';
 const LS_SENTINEL_ALERTS_KEY = 'poolscout_sentinel_alerts';
 const LS_SENTINEL_SETTINGS_KEY = 'poolscout_sentinel_settings';
+// Rename note: the existing localStorage keys above keep their original names, so data stored before the
+// rename to TailLens keeps working. The one new key (investigation cooldowns) uses the new name.
+const LS_SENTINEL_INVEST_COOLDOWN_KEY = 'taillens_sentinel_invest_cooldown';
+const SENTINEL_INVEST_AUTO_SEVERITIES = ['warning', 'critical'];  // info alerts: manual Investigate button only (bounds API cost)
+const SENTINEL_INVEST_COOLDOWN_MS = 30 * 60000;                  // same token + rule: no repeat AUTO investigation within 30 min
+const SENTINEL_INVEST_MAX_CHARS = 7000;                          // bound on one stored report (alerts stay capped at 50)
+const sentinelInvestBusy = new Set();
 const SENTINEL_MAX_ALERTS = 50;
 const SENTINEL_MAX_WATCH = 20;
 const SENTINEL_INTERVALS = [5, 15, 30];
@@ -4451,6 +4506,7 @@ function sentinelCompact(snap) {
 async function sentinelCheckOne(addr) {
   const w = sentinelEntry(addr);
   if (!w || sentinelBusy.has(addr)) return;
+  let investId = null;
   sentinelBusy.add(addr);
   renderSentinelWatch();
   try {
@@ -4468,7 +4524,7 @@ async function sentinelCheckOne(addr) {
     const diff = await dr.json();
     if (!dr.ok || diff.error) throw new Error(diff.error || ('HTTP ' + dr.status));
     w.last = current; w.last_error = null; w.last_skipped = (diff.skipped || []).length;
-    if ((diff.events || []).length) await sentinelRaise(w, current, diff);
+    if ((diff.events || []).length) investId = await sentinelRaise(w, current, diff);
     else sentinelStatus('Checked ' + (w.symbol || w.name) + ' at ' + fmtStamp(current.checked_at) + ' — no rule crossed.');
   } catch (e) {
     w.last_error = 'Check failed: ' + (e.message || e);
@@ -4477,6 +4533,9 @@ async function sentinelCheckOne(addr) {
     sentinelSaveWatch();
     renderSentinel();
   }
+  // P1: the alert is already stored and shown; its automatic investigation runs now, before the next
+  // token is checked, so CoinGecko calls stay sequential inside the existing check loop.
+  if (investId) await sentinelInvestigate(investId, 'auto');
 }
 async function sentinelCheckAll(fromTimer) {
   if (sentinelAllRunning) return null;
@@ -4586,6 +4645,125 @@ async function sentinelRaise(w, current, diff) {
     sentinelNotify(alert);
     sentinelDiscord(alert);
   }
+  // P1: warning / critical alerts are investigated automatically (once per alert, 30-min cooldown per token + rule);
+  // info alerts get a manual Investigate button instead. The caller runs it after this check has finished.
+  if (sentinelAutoInvestDue(alert).length) return alert.id;
+  if (sentinelAutoInvestRules(alert).length) {
+    alert.investigation_auto = true;
+    alert.investigation_note = 'Auto-investigation skipped: this token and rule were investigated automatically less than 30 minutes ago. Use Investigate to run it now.';
+    sentinelSaveAlerts();
+  }
+  return null;
+}
+
+// ---------- P1: alert investigation (Research Agent tools, evidence-based report) ----------
+function sentinelCooldownLoad() {
+  try { const o = JSON.parse(localStorage.getItem(LS_SENTINEL_INVEST_COOLDOWN_KEY) || '{}'); return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {}; } catch (e) { return {}; }
+}
+function sentinelCooldownSave(o) {
+  const now = Date.now();
+  Object.keys(o).forEach(k => { if (!(now - Number(o[k]) < SENTINEL_INVEST_COOLDOWN_MS)) delete o[k]; });
+  try { localStorage.setItem(LS_SENTINEL_INVEST_COOLDOWN_KEY, JSON.stringify(o)); } catch (e) {}
+}
+function sentinelAutoInvestRules(alert) {
+  const rules = [];
+  (alert.events || []).forEach(e => { if (e && SENTINEL_INVEST_AUTO_SEVERITIES.indexOf(e.severity) >= 0 && rules.indexOf(e.rule) < 0) rules.push(e.rule); });
+  return rules;
+}
+function sentinelAutoInvestDue(alert) {
+  if (alert.investigation_auto) return [];  // at most one automatic investigation per alert
+  const cd = sentinelCooldownLoad();
+  const now = Date.now();
+  return sentinelAutoInvestRules(alert).filter(r => !(now - Number(cd[alert.token_address + '|' + r] || 0) < SENTINEL_INVEST_COOLDOWN_MS));
+}
+function sentinelCompactReport(inv) {
+  const cut = (s, n) => { const t = String(s == null ? '' : s); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+  const S = inv.sections || {};
+  const secs = {};
+  ['what_changed', 'data_shows', 'possible_explanations', 'unknowns', 'observed_at'].forEach(k => { secs[k] = cut(S[k], 1500); });
+  const rep = {
+    sections: secs,
+    source: inv.source === 'gemini' ? 'gemini' : 'rules',
+    model: inv.model ? cut(inv.model, 60) : null,
+    note: inv.note ? cut(inv.note, 240) : null,
+    label: cut(inv.label, 120),
+    mode: inv.mode === 'sample' ? 'sample' : 'live',
+    trigger: inv.trigger === 'auto' ? 'auto' : 'manual',
+    observed_at: cut(inv.observed_at, 40),
+    holder_methodology: inv.holder_concentration && inv.holder_concentration.methodology ? cut(inv.holder_concentration.methodology, 700) : null,
+    evidence: (inv.evidence || []).slice(0, 16).map(x => ({ label: cut(x.label, 80), display: cut(x.display, 60), endpoint: cut(x.endpoint, 40), source: cut(x.source, 140) })),
+    steps: (inv.steps || []).slice(0, 12).map(s => ({ tool: cut(s.tool, 60), status: cut(s.status, 12) }))
+  };
+  while (JSON.stringify(rep).length > SENTINEL_INVEST_MAX_CHARS && rep.evidence.length) rep.evidence.pop();
+  if (JSON.stringify(rep).length > SENTINEL_INVEST_MAX_CHARS) { rep.steps = []; Object.keys(secs).forEach(k => { secs[k] = cut(secs[k], 700); }); }
+  return rep;
+}
+async function sentinelInvestigate(alertId, trigger) {
+  const al = sentinelAlerts.find(a => a.id === alertId);
+  if (!al || sentinelInvestBusy.has(alertId)) return;
+  if (trigger === 'auto') {
+    if (al.investigation_auto) return;
+    al.investigation_auto = true;
+    const cd = sentinelCooldownLoad();
+    const now = Date.now();
+    sentinelAutoInvestRules(al).forEach(r => { cd[al.token_address + '|' + r] = now; });
+    sentinelCooldownSave(cd);
+  }
+  sentinelInvestBusy.add(alertId);
+  al.investigation_note = null;
+  sentinelSaveAlerts();
+  renderSentinelAlerts();  // loading state; the alert itself stays readable above it
+  sentinelStatus('Investigating the ' + al.severity + ' alert for ' + (al.symbol || al.name) + '…');
+  let note = null;
+  try {
+    const r = await fetch('/api/sentinel/investigate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: { address: al.token_address, name: al.name, symbol: al.symbol }, mode: al.mode, events: al.events, trigger: trigger, alert_checked_at: al.checked_at }) });
+    let d = null;
+    try { d = await r.json(); } catch (e) { d = null; }
+    if (!r.ok || !d || d.error) note = (r.status === 429 ? 'Investigation rate-limited: ' : 'Investigation failed: ') + ((d && d.error) || ('HTTP ' + r.status));
+    else if (d.status === 'skipped') note = d.note || 'Auto-investigation skipped.';
+    else if (d.investigation) al.investigation = sentinelCompactReport(d.investigation);
+    else note = 'Investigation failed: empty response.';
+  } catch (e) {
+    note = 'Investigation failed: ' + (e.message || e);
+  } finally {
+    sentinelInvestBusy.delete(alertId);
+    // a failed or rate-limited investigation never touches the alert's own text, events or severity
+    al.investigation_note = note ? note + ' The alert itself is unchanged; use the button to retry.' : null;
+    sentinelSaveAlerts();
+    renderSentinelAlerts();
+    sentinelStatus(note ? 'Investigation for ' + (al.symbol || al.name) + ' did not complete.' : 'Investigation for ' + (al.symbol || al.name) + ' attached at ' + fmtStamp() + '.');
+  }
+}
+function sentinelInvestHtml(al) {
+  const id = String(al.id || '').replace(/[^A-Za-z0-9_-]/g, '');
+  const busy = sentinelInvestBusy.has(al.id);
+  const inv = al.investigation;
+  const autoKind = sentinelAutoInvestRules(al).length > 0;
+  const btn = '<button class="action-pill" type="button" ' + (busy ? 'disabled ' : '') + 'onclick="sentinelInvestigate(' + "'" + id + "', 'manual'" + ')">' + (inv ? 'Re-run investigation' : 'Investigate') + '</button>';
+  let h = '<div class="sn-inv"><div class="sn-inv-head"><strong>AI investigation</strong>';
+  if (inv) {
+    h += (inv.mode === 'sample' ? '<span class="mode-badge mode-sample">SAMPLE</span>' : '') +
+      '<span class="muted">' + escHtml(inv.label || (inv.source === 'gemini' ? 'Google Gemini' : 'Rule-based investigation summary')) + ' · ' + (inv.trigger === 'auto' ? 'auto' : 'manual') + '</span>';
+  } else if (!busy) {
+    h += '<span class="muted">' + (autoKind ? 'Not investigated yet.' : 'Info alerts are investigated on request only.') + '</span>';
+  }
+  h += '<span class="sn-row-actions">' + btn + '</span></div>';
+  if (busy) h += '<div class="sn-inv-loading" role="status"><span class="sn-inv-pulse" aria-hidden="true"></span>Investigating with the Research Agent tools (fresh CoinGecko + Solana RPC data)…</div>';
+  if (inv) {
+    const S = inv.sections || {};
+    const sec = (title, body) => '<div class="sn-inv-sec"><h5>' + title + '</h5><p>' + escHtml(body || 'n/a') + '</p></div>';
+    const ev = (inv.evidence || []).map(x => '<li>' + escHtml(x.label) + ': <strong>' + escHtml(x.display) + '</strong> <span class="sn-ep" title="' + escHtml(x.source || '') + '">· ' + escHtml(x.source === 'SAMPLE' ? 'SAMPLE · ' + (x.endpoint || '') : (x.endpoint || 'n/a')) + '</span></li>').join('');
+    h += sec('What changed', S.what_changed) +
+      (inv.source === 'gemini' ? sec('What the data shows', S.data_shows) : '<div class="sn-inv-sec"><h5>What the data shows</h5></div>') +
+      (ev ? '<ul class="sn-evidence">' + ev + '</ul>' : '<p class="muted" style="margin:2px 0 0;font-size:12px;">No fresh figures could be fetched.</p>') +
+      (inv.holder_methodology ? '<p class="sn-inv-note">Holder methodology: ' + escHtml(inv.holder_methodology) + '</p>' : '') +
+      sec('Possible explanations (hedged — not confirmed causes)', S.possible_explanations) +
+      sec('Unknowns', S.unknowns) +
+      '<div class="sn-inv-sec"><h5>Observed at</h5><p><span class="ai-stamp" title="' + escHtml(S.observed_at || '') + '">' + escHtml(fmtStampFull(S.observed_at)) + '</span>' +
+        (inv.source === 'gemini' ? ' · written by Google Gemini' + (inv.model ? ' (' + escHtml(inv.model) + ')' : '') + ' from the tool data and verified' : ' · rule-based' + (inv.note ? ' — ' + escHtml(inv.note) : '')) + '</p></div>';
+  }
+  if (al.investigation_note) h += '<div class="sn-inv-note">' + escHtml(al.investigation_note) + '</div>';
+  return h + '</div>';
 }
 function sentinelClearAlerts() {
   sentinelAlerts = [];
@@ -4612,7 +4790,7 @@ async function sentinelEnableNotifications() {
 function sentinelNotify(alert) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   try {
-    const n = new Notification('PoolScout Sentinel · ' + alert.severity.toUpperCase() + ' · ' + (alert.symbol || alert.name) + (alert.mode === 'sample' ? ' (SAMPLE)' : ''), { body: String(alert.text || '').slice(0, 240), tag: 'poolscout-sentinel-' + alert.token_address });
+    const n = new Notification('TailLens Sentinel · ' + alert.severity.toUpperCase() + ' · ' + (alert.symbol || alert.name) + (alert.mode === 'sample' ? ' (SAMPLE)' : ''), { body: String(alert.text || '').slice(0, 240), tag: 'poolscout-sentinel-' + alert.token_address });
     n.onclick = () => { window.focus(); showTab('sentinel'); n.close(); };
   } catch (e) {}
 }
@@ -4620,7 +4798,7 @@ function sentinelDiscordContent(alert) {
   const ev = [];
   (alert.events || []).forEach(e => (e.evidence || []).slice(0, 3).forEach(x => ev.push('• ' + x.label + ': ' + x.display + ' [' + (x.endpoint || x.source || 'n/a') + ']')));
   const src = alert.text_source === 'gemini' ? 'Gemini briefing: ' : '';  // rule-based text already starts with its own label
-  const body = '**PoolScout Sentinel — ' + alert.severity.toUpperCase() + '**' + NL +
+  const body = '**TailLens Sentinel — ' + alert.severity.toUpperCase() + '**' + NL +
     'Token: ' + (alert.symbol || alert.name) + ' (' + alert.token_address + ')' + (alert.mode === 'sample' ? ' · SAMPLE DATA' : '') + NL +
     src + String(alert.text || '') + NL + 'Evidence:' + NL + ev.slice(0, 6).join(NL) + NL +
     'Observed changes in public onchain data; not investment advice.';
@@ -4630,7 +4808,7 @@ async function sentinelPostDiscord(content) {
   const url = sentinelSettings.webhook;
   if (!url || !SENTINEL_DISCORD_RE.test(url)) return false;
   try {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'PoolScout Sentinel', content: content, allowed_mentions: { parse: [] } }) });
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'TailLens Sentinel', content: content, allowed_mentions: { parse: [] } }) });
     return r.ok;
   } catch (e) { return false; }
 }
@@ -4652,7 +4830,7 @@ function sentinelSaveWebhook() {
 async function sentinelTestWebhook() {
   const el = document.getElementById('sentinel-webhook-status');
   if (!sentinelSettings.webhook) { el.textContent = 'Save a Discord webhook URL first.'; return; }
-  const ok = await sentinelPostDiscord('PoolScout Sentinel test message — this webhook will receive warning and critical alerts while the Sentinel page is open.');
+  const ok = await sentinelPostDiscord('TailLens Sentinel test message — this webhook will receive warning and critical alerts while the Sentinel page is open.');
   el.textContent = ok ? 'Test message delivered.' : 'Test message failed — check the webhook URL.';
 }
 
@@ -4720,7 +4898,7 @@ function renderSentinelAlerts() {
       '<span class="ai-stamp" title="' + escHtml(fmtStampFull(al.created_at)) + '">' + escHtml(fmtStampFull(al.created_at)) + '</span></div>' +
       '<div class="muted" style="font-size:11px;">Briefing: ' + src + '</div>' +
       '<div class="sn-text">' + escHtml(al.text) + '</div>' +
-      '<ul class="sn-evidence">' + ev + '</ul></div>';
+      '<ul class="sn-evidence">' + ev + '</ul>' + sentinelInvestHtml(al) + '</div>';
   }).join('');
 }
 function renderSentinel() {
@@ -4730,11 +4908,11 @@ function renderSentinel() {
 }
 
 // Clearing stored data (edge dock) also clears Sentinel's own keys, so that
-// dialog stays truthful about removing everything PoolScout stored.
+// dialog stays truthful about removing everything TailLens stored.
 if (typeof confirmClearCache === 'function') {
   const sentinelPrevClear = confirmClearCache;
   confirmClearCache = function () {
-    [LS_SENTINEL_WATCH_KEY, LS_SENTINEL_ALERTS_KEY, LS_SENTINEL_SETTINGS_KEY].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
+    [LS_SENTINEL_WATCH_KEY, LS_SENTINEL_ALERTS_KEY, LS_SENTINEL_SETTINGS_KEY, LS_SENTINEL_INVEST_COOLDOWN_KEY].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
     sentinelWatch = []; sentinelAlerts = []; sentinelSettings = { auto: false, interval: 15, webhook: '' };
     sentinelApplyTimer(); sentinelUpdateBadge();
     if (sentinelIsActive()) initSentinel();
@@ -5040,7 +5218,7 @@ def _rules_share_explain(facts: dict) -> str:
 
 async def _gemini_share_explain(facts: dict) -> tuple:
     prompt = (
-        "You are the explanation step of PoolScout's Market Share & Compare page. Using ONLY the JSON facts below, "
+        "You are the explanation step of TailLens's Market Share & Compare page. Using ONLY the JSON facts below, "
         "write exactly two short paragraphs. Start the first with 'Comparison:' and compare the selected coins by the "
         "given metric (each coin's multiple is relative to the smallest selected coin, counted as 100%; share_pct is "
         "its share of the selected coins' total liquidity). Start the second with 'Watch-outs:' and note the main "
@@ -5226,7 +5404,7 @@ def _rules_trends_explain(facts: dict) -> str:
 
 async def _gemini_trends_explain(facts: dict) -> tuple:
     prompt = (
-        "You are the explanation step of PoolScout's Trends comparison. Using ONLY the JSON facts below, "
+        "You are the explanation step of TailLens's Trends comparison. Using ONLY the JSON facts below, "
         "write exactly two short paragraphs. Start the first with 'Comparison:' and compare the selected pools' "
         "movement over the window (percentage change, volatility as price range %, and whether volume rose or fell "
         "between the first and second halves). Start the second with 'Watch-outs:' and note the main cautions the "
@@ -5350,6 +5528,150 @@ def _overview_top10(extras) -> float | None:
         return None
 
 
+# ---------------------------------------------------------------------------
+# P3 - holder concentration methodology. The raw top-10 share is shown as it
+# is; LP / pool wallets are identified ONLY deterministically (a top-holder
+# address that equals one of this token's known pool addresses from the
+# token_pools data, or a wallet CoinGecko itself labels as a pool / LP /
+# staking wallet). Nothing is guessed: when nothing is identified, no
+# "adjusted" figure is produced and the methodology note says why.
+# ---------------------------------------------------------------------------
+_HOLDER_STAKE_LABEL_RE = re.compile(r"\b(stak(?:e|ed|ing)|staking)\b", re.I)
+_HOLDER_LP_LABEL_RE = re.compile(r"\b(liquidity pool|lp|amm|pool|pools)\b", re.I)
+
+
+def _holder_pct(v) -> float | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return None
+    return float(v)
+
+
+def _holder_breakdown(holders_result, pools=None, overview_share=None) -> dict | None:
+    """PURE: methodology breakdown of the top-10 holder share.
+
+    ``holders_result`` is fetch_top_holders_live's output (or None);
+    ``pools`` the token's pools (token_pools data); ``overview_share`` the
+    token-info top-10 distribution used when there is no per-wallet list.
+    Returns None when no top-10 figure exists at all."""
+    hr = holders_result if isinstance(holders_result, dict) else {}
+    raw = _holder_pct(hr.get("top10_share_pct"))
+    if raw is None:
+        try:  # the token-info distribution arrives as a string ("32.9547")
+            ov = _holder_pct(float(overview_share)) if overview_share is not None and not isinstance(overview_share, bool) else None
+        except (TypeError, ValueError):
+            ov = None
+        if ov is None:
+            return None
+        return {
+            "raw_top10_pct": round(ov, 2),
+            "raw_source": "CoinGecko token info holder distribution",
+            "source": None,
+            "holders_listed": 0,
+            "pools_compared": 0,
+            "lp_share_pct": None, "lp_wallets": [],
+            "staked_share_pct": None, "staked_wallets": [],
+            "unclassified_pct": None,
+            "excl_lp_pct": None,
+            "adjusted_available": False,
+            "basis": "raw",
+            "methodology": (
+                f"The top-10 figure ({round(ov, 2)}%) comes from the CoinGecko token-info holder distribution, which has no "
+                "per-wallet list, so LP / pool or staking wallets cannot be identified. The top-10 figure includes any LP/staking "
+                "wallets; adjusted concentration cannot be established from the available data."
+            ),
+        }
+    items = [h for h in (hr.get("holders") or []) if isinstance(h, dict)][:10]
+    pool_addrs = {
+        str(p.get("address")) for p in (pools or [])
+        if isinstance(p, dict) and isinstance(p.get("address"), str) and p.get("address") not in ("", "n/a")
+    }
+    lp_wallets: list[dict] = []
+    staked_wallets: list[dict] = []
+    lp_sum = st_sum = 0.0
+    for h in items:
+        pct = _holder_pct(h.get("percentage"))
+        if pct is None:
+            continue
+        addr = h.get("address")
+        label = h.get("label").strip() if isinstance(h.get("label"), str) else ""
+        if isinstance(addr, str) and addr in pool_addrs:
+            lp_wallets.append({"address": addr, "percentage": round(pct, 2), "method": "pool-address match"})
+            lp_sum += pct
+        elif label and _HOLDER_STAKE_LABEL_RE.search(label):
+            staked_wallets.append({"address": addr, "percentage": round(pct, 2), "method": "CoinGecko-labelled", "label": label[:60]})
+            st_sum += pct
+        elif label and _HOLDER_LP_LABEL_RE.search(label):
+            lp_wallets.append({"address": addr, "percentage": round(pct, 2), "method": "CoinGecko-labelled", "label": label[:60]})
+            lp_sum += pct
+    identified = bool(lp_wallets or staked_wallets)
+    lp = round(lp_sum, 2) if lp_wallets else None
+    st = round(st_sum, 2) if staked_wallets else None
+    unclassified = round(max(raw - lp_sum - st_sum, 0.0), 2) if identified else None
+    excl_lp = round(max(raw - lp_sum, 0.0), 2) if lp_wallets else None
+    raw_r = round(raw, 2)
+    if identified:
+        methods = sorted({w["method"] for w in lp_wallets + staked_wallets})
+        parts = [f"Raw top-10 holder share: {raw_r}% (CoinGecko top holders; includes every wallet type)."]
+        if lp_wallets:
+            parts.append(f"Identified LP / pool wallets in the top 10: {len(lp_wallets)} wallet(s), {lp}% of supply.")
+        else:
+            parts.append("Identified LP / pool wallets in the top 10: none.")
+        parts.append(f"Known staked share: {st}% (CoinGecko-labelled)." if staked_wallets else "Known staked share: not identified in the data.")
+        parts.append(f"Unclassified remainder: {unclassified}% - may still include exchange or unidentified LP/staking wallets.")
+        parts.append("Identification method: " + " and ".join(methods) + " only (an exact match against this token's known pool "
+                     "addresses from token_pools, or CoinGecko's own wallet label); wallet types are never guessed.")
+        methodology = " ".join(parts)
+    else:
+        why = []
+        if not items:
+            why.append("no per-wallet holder list was returned")
+        elif not pool_addrs:
+            why.append("no pool addresses are known for this token to compare against")
+        else:
+            why.append(f"none of the {len(items)} listed top holders matched one of this token's {len(pool_addrs)} known pool address(es)")
+        if items:
+            why.append("CoinGecko labelled none of them as a pool, LP or staking wallet")
+        methodology = (
+            f"The top-10 figure ({raw_r}%) includes any LP/staking wallets; adjusted concentration cannot be established "
+            "from the available data (" + "; ".join(why) + ")."
+        )
+    return {
+        "raw_top10_pct": raw_r,
+        "raw_source": "CoinGecko top holders",
+        "source": hr.get("source"),
+        "holders_listed": len(items),
+        "pools_compared": len(pool_addrs),
+        "lp_share_pct": lp,
+        "lp_wallets": lp_wallets,
+        "staked_share_pct": st,
+        "staked_wallets": staked_wallets,
+        "unclassified_pct": unclassified,
+        "excl_lp_pct": excl_lp,
+        "adjusted_available": identified,
+        "basis": "identified-LP-excluded" if lp_wallets else "raw",
+        "methodology": methodology,
+    }
+
+
+def _holder_facts(hb: dict | None) -> dict | None:
+    """The breakdown without wallet addresses or source paths, for AI facts
+    (keeps the grounding number pool to the figures themselves)."""
+    if not hb:
+        return None
+    return {
+        "raw_top10_pct": hb["raw_top10_pct"],
+        "raw_source": hb["raw_source"],
+        "lp_share_pct": hb["lp_share_pct"],
+        "lp_wallets_identified": len(hb["lp_wallets"]),
+        "staked_share_pct": hb["staked_share_pct"],
+        "unclassified_pct": hb["unclassified_pct"],
+        "excl_lp_pct": hb["excl_lp_pct"],
+        "adjusted_available": hb["adjusted_available"],
+        "identification_methods": sorted({w["method"] for w in hb["lp_wallets"] + hb["staked_wallets"]}),
+        "methodology": hb["methodology"],
+    }
+
+
 def _build_signals(scored, memo, extras, holders_result, rpc_info=None):
     risk: list[str] = []
     positive: list[str] = []
@@ -5388,16 +5710,29 @@ def _build_signals(scored, memo, extras, holders_result, rpc_info=None):
         positive.append(f"GeckoTerminal score {gt}")
     share = holders_result.get("top10_share_pct") if holders_result else None
     share_src = "CoinGecko top holders"
+    hb = None
     if share is None:
         share = _overview_top10(extras)
         share_src = "CoinGecko token info holder distribution"
+    else:
+        hb = _holder_breakdown(holders_result, (memo or {}).get("pools") if isinstance(memo, dict) else None)
     if share is not None:
-        if share >= 50:
-            risk.append(f"Top 10 holders control {share}% of supply - concentrated")
-        elif share >= 25:
-            unknowns.append(f"Top 10 holders hold {share}% of supply - concentration observed; context required (top wallets may include LP or exchange wallets)")
+        # P3: every holder-concentration line says which figure it is based on.
+        # Only a deterministically identified LP/pool share is ever excluded.
+        if hb and hb.get("excl_lp_pct") is not None:
+            value = hb["excl_lp_pct"]
+            basis = f"top-10 share excluding identified LP/pool wallets ({hb['lp_share_pct']}%); raw top-10 figure {share}%"
+            hedge = "the remaining top wallets may still include exchange or unidentified LP/staking wallets"
         else:
-            positive.append(f"Top 10 holders hold {share}% of supply - lower concentration observed ({share_src})")
+            value = share
+            basis = "raw top-10 figure"
+            hedge = "top wallets may include LP or exchange wallets"
+        if value >= 50:
+            risk.append(f"Top 10 holders control {value}% of supply ({basis}) - concentrated; {hedge} ({share_src})")
+        elif value >= 25:
+            unknowns.append(f"Top 10 holders hold {value}% of supply ({basis}) - concentration observed; context required ({hedge}) ({share_src})")
+        else:
+            positive.append(f"Top 10 holders hold {value}% of supply ({basis}) - lower concentration observed ({share_src})")
     else:
         unknowns.append("Holder concentration - not available from CoinGecko for this token")
     mint_auth = extras.get("mint_authority")
@@ -5479,7 +5814,7 @@ def _rules_explain(facts: dict) -> str:
     limits = (
         "Single-point-in-time snapshot of public market data. Unknowns that could not be verified: "
         + ("; ".join(facts.get("unknowns") or []) or "none")
-        + ". PoolScout does not audit contract code. This is research information, not investment advice."
+        + ". TailLens does not audit contract code. This is research information, not investment advice."
     )
     return f"Observation: {obs}\nInterpretation: {interp}\nRisks: {risks}\nLimits: {limits}"
 
@@ -5501,11 +5836,12 @@ async def _gemini_explain(facts: dict) -> tuple[str | None, str | None]:
     import json as _json
 
     prompt = (
-        "You are PoolScout's research agent. Using ONLY the facts in the JSON below, write a short "
+        "You are TailLens's research agent. Using ONLY the facts in the JSON below, write a short "
         "research summary with exactly four short paragraphs headed 'Observation:', 'Interpretation:', "
         "'Risks:' and 'Limits:'. Never invent numbers or facts that are not in the JSON. If something "
         "is listed under unknowns, state that it could not be verified. Do not give investment advice. "
-        "The positive_signals, risk_signals and unknowns lists are Python's classifications: repeat them faithfully - never present a positive signal as a risk or invent a new risk category; if you add an observation of your own, make clear it is your interpretation.\n\nFacts: "
+        "The positive_signals, risk_signals and unknowns lists are Python's classifications: repeat them faithfully - never present a positive signal as a risk or invent a new risk category; if you add an observation of your own, make clear it is your interpretation. "
+        "When you mention holder concentration, say which figure it is based on (the raw top-10 figure, or the top-10 share excluding identified LP/pool wallets) and never present an adjusted figure that is not in holder_concentration.\n\nFacts: "
         + _json.dumps(facts, default=str)
     )
     return await _gemini_generate(prompt)
@@ -5677,7 +6013,9 @@ async def _tool_top_holders(ctx: dict):
         ctx["holders"] = holders
         return (
             {"tool": "get_top_holders", "status": "ok", "detail": "CoinGecko onchain API"},
-            {"available": True, "top10_share_pct": holders.get("top10_share_pct"), "holders_returned": len(holders.get("holders") or [])},
+            {"available": True, "top10_share_pct": holders.get("top10_share_pct"), "holders_returned": len(holders.get("holders") or []),
+             # P3: raw vs identified-LP/pool share, with the methodology note
+             "concentration": _holder_facts(_holder_breakdown(holders, ctx.get("pools")))},
         )
     except Exception as exc:
         # The endpoint is optional: when the token overview carries a usable
@@ -5798,6 +6136,17 @@ def _liquidity_scope(memo) -> tuple[str, str]:
     return "total token liquidity across all pools (CoinGecko total_reserve_in_usd)", "total token liquidity (all pools)"
 
 
+def _agent_holder_concentration(ctx: dict) -> dict | None:
+    """P3: the holder-concentration breakdown for this agent run - from the
+    top-holders list when it was fetched, else from the overview's top-10
+    distribution (raw figure + methodology note only)."""
+    if ctx.get("holders"):
+        hb = _holder_breakdown(ctx["holders"], ctx.get("pools"))
+        if hb:
+            return hb
+    return _holder_breakdown(None, None, _overview_top10(ctx.get("extras")))
+
+
 def _agent_facts(ctx: dict) -> dict:
     scored, memo, signals, confidence = ctx["scored"], ctx["memo"], ctx["signals"], ctx["confidence"]
     rpc = ctx["rpc"]
@@ -5817,6 +6166,7 @@ def _agent_facts(ctx: dict) -> dict:
         "gt_score": _memo_value(memo, "gt_score"),
         "price_change_24h_pct": ctx["change_pct"],
         "top10_share_pct": ctx["holders"].get("top10_share_pct") if ctx["holders"] else None,
+        "holder_concentration": _holder_facts(_agent_holder_concentration(ctx)),  # P3
         "solana_rpc_mint": (
             {
                 "mint_authority": rpc.get("mint_authority"),
@@ -5846,6 +6196,7 @@ def _agent_response(ctx: dict, text: str, source: str, agent_mode: str) -> JSONR
             "signals": ctx["signals"],
             "data_confidence": ctx["confidence"],
             "price_change_24h_pct": ctx["change_pct"],
+            "holder_concentration": _agent_holder_concentration(ctx),  # P3: raw vs identified LP/pool share + methodology
             "explanation": {"source": source, "text": text},
             "agent_mode": agent_mode,
             "generated_at": _now_iso(),
@@ -5919,7 +6270,7 @@ _FC_TOOLS = [
     },
     {
         "name": "get_top_holders",
-        "description": "Fetch the token's top holders from CoinGecko and their combined share of supply. May be unavailable on this plan; the overview's holder distribution is the fallback.",
+        "description": "Fetch the token's top holders from CoinGecko and their combined share of supply, plus a methodology breakdown: the raw top-10 figure, any LP/pool wallets identified by exact pool-address match or CoinGecko label, known staked share and the unclassified remainder. May be unavailable on this plan; the overview's holder distribution is the fallback.",
         "parameters": {"type": "OBJECT", "properties": {}},
     },
     {
@@ -5939,7 +6290,7 @@ _FC_TOOLS = [
     },
     {
         "name": "calculate_risk_signals",
-        "description": "Run PoolScout's Python risk engine over everything collected so far: score, verdict, per-factor breakdown, risk signals, positive signals, unknowns and data confidence. All scores are computed by Python only. Call this before writing the final summary.",
+        "description": "Run TailLens's Python risk engine over everything collected so far: score, verdict, per-factor breakdown, risk signals, positive signals, unknowns and data confidence. All scores are computed by Python only. Call this before writing the final summary.",
         "parameters": {"type": "OBJECT", "properties": {}},
     },
 ]
@@ -5995,14 +6346,15 @@ async def _agent_fc(ctx: dict) -> JSONResponse:
     then data collection in parallel, then the risk calculation)."""
     address = ctx["address"]
     brief = (
-        "You are PoolScout's research agent investigating the Solana token "
+        "You are TailLens's research agent investigating the Solana token "
         + address
         + ". Plan your own investigation with the tools provided: call get_token_overview first, then decide which other tools are worth calling "
         "(holder concentration, a direct on-chain mint check and price history are all optional - use your judgement about what the evidence so far calls for). "
         "You may call several tools in one turn when they are independent. Call calculate_risk_signals before finishing. "
         "Then write the final research summary as plain text with exactly four short paragraphs headed 'Observation:', 'Interpretation:', 'Risks:' and 'Limits:'. "
         "Use ONLY numbers returned by the tools; never invent figures. If a tool reports something unavailable, say it could not be verified. Do not give investment advice. "
-        "The signals returned by calculate_risk_signals are Python's classifications: repeat them faithfully - never present a positive signal as a risk or invent a new risk category; if you add an observation of your own, make clear it is your interpretation."
+        "The signals returned by calculate_risk_signals are Python's classifications: repeat them faithfully - never present a positive signal as a risk or invent a new risk category; if you add an observation of your own, make clear it is your interpretation. "
+        "When you mention holder concentration, say which figure it is based on (the raw top-10 figure, or the top-10 share excluding identified LP/pool wallets, both in get_top_holders' concentration result) and never present an adjusted figure the tools did not return."
     )
     contents = [{"role": "user", "parts": [{"text": brief}]}]
     ctx["steps"].append(
@@ -7122,7 +7474,7 @@ def _summary_inferences(coin: dict, pool_raw: dict, cat_raw: list, insights: lis
     if liq is not None and liq < SUMMARY_THIN_LIQUIDITY_USD and abs(chg) >= 20:
         out.append(f"With {disp.get('liquidity', 'n/a')} of liquidity, small trades can move price sharply, so thin liquidity likely amplified the move.")
     for ins in insights[:1]:
-        out.append(f"A CoinGecko insight posted {ins.get('posted', 'recently')} reports \u201c{ins['title']}\u201d; it may be related, but PoolScout cannot confirm a causal link.")
+        out.append(f"A CoinGecko insight posted {ins.get('posted', 'recently')} reports \u201c{ins['title']}\u201d; it may be related, but TailLens cannot confirm a causal link.")
     if not out:
         out.append("No category, new-pool, volume or insight evidence explains the move; it may reflect order flow specific to this pool.")
     return out
@@ -7314,7 +7666,7 @@ _SUMMARY_WRITING_RULES = (
 
 async def _gemini_summary(facts: dict) -> tuple:
     prompt = (
-        "You are the PoolScout AI summary step. Summarise the selected coins using ONLY the figures in the JSON facts below. "
+        "You are the TailLens AI summary step. Summarise the selected coins using ONLY the figures in the JSON facts below. "
         + _SUMMARY_WRITING_RULES + "\n\nFACTS:\n" + json.dumps(facts, ensure_ascii=False)
     )
     return await _gemini_generate(prompt)
@@ -7326,7 +7678,7 @@ async def _summary_fc(pack: dict, ctx: dict) -> str:
     (max SUMMARY_EXPLAIN_MAX coins, 4 rounds), then writes the brief.
     Raises _FCUnavailable on any failure so the caller can fall back."""
     brief = (
-        "You are PoolScout's Summary agent. Below are the computed stats for the selected Solana coins. First decide which coins' "
+        "You are TailLens's Summary agent. Below are the computed stats for the selected Solana coins. First decide which coins' "
         f"24h price moves most need explaining (at most {SUMMARY_EXPLAIN_MAX}; prefer the largest moves and moves on thin liquidity) and "
         "investigate them with the tools - choose per coin which evidence is worth fetching (CoinGecko insights, category moves, new-pool "
         "activity); independent calls may go in one turn. Then write the brief. " + _SUMMARY_WRITING_RULES
@@ -8138,7 +8490,7 @@ def _rules_sentinel_briefing(facts: dict) -> str:
 
 async def _gemini_sentinel_briefing(facts: dict) -> tuple:
     prompt = (
-        "You are the alert-briefing step of PoolScout Sentinel, a monitor for one Solana token. Using ONLY the JSON facts "
+        "You are the alert-briefing step of TailLens Sentinel, a monitor for one Solana token. Using ONLY the JSON facts "
         "below (the alert events that fired and their evidence figures), write a 2 to 4 sentence plain-text briefing for the "
         "user: say what changed, quote the key figures, and say what the evidence does and does not show. Rules: copy figures "
         "exactly as written in the facts (for example '-32.5%' or '$182.5K'); never calculate, round, estimate or invent a "
@@ -8264,3 +8616,493 @@ async def api_sentinel_explain(payload: dict, request: Request):
                     text=_rules_sentinel_briefing(facts), cached=False)
     _cache_set(_SENTINEL_EXPLAIN_CACHE, key, (time.monotonic(), body), _SENTINEL_EXPLAIN_TTL)
     return body
+
+
+
+# ---------------------------------------------------------------------------
+# P1 - Sentinel alert -> AI investigation. When an alert fires, the Research
+# Agent's own tools (token overview + pools, OHLCV, related pool activity, top
+# holders, direct Solana RPC authority read, Python risk engine) fetch FRESH
+# data for the token, and an evidence-based report is attached to the alert:
+# What changed / What the data shows / Possible explanations / Unknowns /
+# Observed at. Python runs every tool and computes every figure; Gemini may
+# only phrase the report from the tool payloads and its draft is verified
+# (grounding, advice, accusatory wording, unhedged causes, SAMPLE labelling);
+# otherwise a labelled rule-based report from the same evidence is shown.
+# Cost bounds: warning/critical alerts auto-investigate at most once per alert
+# (browser) with a 30-minute cooldown per token + rule (browser and server);
+# info alerts are investigated on request only; every request goes through
+# the shared AI rate limit and a fixed, rule-driven tool set (no open loop).
+# ---------------------------------------------------------------------------
+SENTINEL_INVESTIGATE_COOLDOWN_S = 1800.0
+SENTINEL_INVESTIGATE_AUTO_SEVERITIES = ("warning", "critical")
+SENTINEL_INVESTIGATE_SECTIONS = ("what_changed", "data_shows", "possible_explanations", "unknowns", "observed_at")
+_SENTINEL_INVESTIGATE_DEADLINE_S = 45.0       # whole request, inside the 60s function limit
+_SENTINEL_INVESTIGATE_TOOL_TIMEOUT_S = 20.0   # each tool call
+_SENTINEL_INVESTIGATE_MAX_DRAFT_CHARS = 3200
+_SENTINEL_INVESTIGATE_MAX_EVIDENCE = 16
+_SENTINEL_INVESTIGATE_COOLDOWN: dict = {}     # (token_address, rule) -> monotonic ts of the last AUTO investigation
+# which Research Agent tools each rule's investigation runs (overview + risk engine always run)
+_SENTINEL_INVESTIGATE_RULE_TOOLS = {
+    "liquidity_drop": ("pool_ohlcv_1h", "pool_activity"),
+    "price_move": ("pool_ohlcv_1h", "pool_ohlcv_24h", "pool_activity"),
+    "top10_concentration": ("top_holders",),
+    "holder_drop": ("top_holders", "pool_activity"),
+    "authority_change": ("mint_authorities",),
+    "sell_pressure": ("pool_ohlcv_1h", "pool_activity"),
+}
+_INVESTIGATE_HEAD_RE = re.compile(
+    r"^[#*>\-\s]*(what changed|what the (?:freshly fetched |fresh )?data shows|possible explanations|unknowns|what remains unknown)\s*[:\-]\s*(.*)$",
+    re.I,
+)
+_INVESTIGATE_ACCUSE_RE = re.compile(
+    r"\b(rugs?|rugged|rug ?pull\w*|scam\w*|fraud\w*|manipulat\w*|pump[- ]and[- ]dump|insider\w*|exit scam|honeypot|"
+    r"wash[- ]trad\w*|dump\w*)\b",
+    re.I,
+)
+
+
+def sentinel_auto_investigate_rules(events: list[dict]) -> list[str]:
+    """PURE: the rules of an alert that qualify for an AUTOMATIC investigation
+    (warning / critical only; info alerts get a manual Investigate button)."""
+    return sorted({e.get("rule") for e in (events or []) if isinstance(e, dict)
+                   and e.get("severity") in SENTINEL_INVESTIGATE_AUTO_SEVERITIES and e.get("rule") in SENTINEL_RULE_IDS})
+
+
+def _investigate_cooldown_prune(now: float) -> None:
+    for k in [k for k, t in _SENTINEL_INVESTIGATE_COOLDOWN.items() if now - t >= SENTINEL_INVESTIGATE_COOLDOWN_S]:
+        del _SENTINEL_INVESTIGATE_COOLDOWN[k]
+    while len(_SENTINEL_INVESTIGATE_COOLDOWN) > _RATE_MAX_KEYS:
+        oldest = min(_SENTINEL_INVESTIGATE_COOLDOWN, key=_SENTINEL_INVESTIGATE_COOLDOWN.get)
+        del _SENTINEL_INVESTIGATE_COOLDOWN[oldest]
+
+
+def _investigate_cooling(address: str, rule: str, now: float) -> float:
+    """Seconds left on the token + rule auto-investigation cooldown (0 = none)."""
+    t = _SENTINEL_INVESTIGATE_COOLDOWN.get((address, rule))
+    if t is None:
+        return 0.0
+    return max(0.0, SENTINEL_INVESTIGATE_COOLDOWN_S - (now - t))
+
+
+async def _inv_tool(coro, tool: str):
+    """Run one Research Agent tool under its own timeout; a failure becomes an
+    'unavailable' step, never an exception (one tool cannot sink the report)."""
+    try:
+        return await asyncio.wait_for(coro, timeout=_SENTINEL_INVESTIGATE_TOOL_TIMEOUT_S)
+    except (_AgentNotFound, _AgentUpstream):
+        raise
+    except asyncio.TimeoutError:
+        return ({"tool": tool, "status": "unavailable", "detail": "timed out inside the investigation budget"},
+                {"available": False, "reason": "timed out"})
+    except Exception as exc:  # noqa: BLE001
+        return ({"tool": tool, "status": "unavailable", "detail": f"Tool error: {type(exc).__name__}"},
+                {"available": False, "reason": f"tool error: {type(exc).__name__}"})
+
+
+def _inv_ev(label: str, display, endpoint: str, source, tool: str) -> dict:
+    return {"label": label, "display": str(display), "endpoint": endpoint, "source": source, "tool": tool}
+
+
+def _inv_src(ctx: dict, real):
+    return SAMPLE_SOURCE_TAG if ctx.get("mode") == "sample" else real
+
+
+def _investigation_evidence(ctx: dict, results: dict, activity: dict | None, hb: dict | None) -> list[dict]:
+    """Every figure the report may cite, each traceable to the tool payload and
+    endpoint it came from (or labelled SAMPLE)."""
+    memo = ctx.get("memo") or {}
+    out: list[dict] = []
+
+    def mfield(key):
+        f = memo.get(key)
+        return (f.get("value"), f.get("source")) if isinstance(f, dict) else (None, None)
+
+    price, psrc = mfield("price_usd")
+    if isinstance(price, (int, float)):
+        out.append(_inv_ev("Token price (fresh)", _sm_price(price), "token_data", psrc, "get_token_overview"))
+    liq, lsrc = mfield("liquidity_usd")
+    if isinstance(liq, (int, float)):
+        lab = _liquidity_scope(memo)[1]
+        out.append(_inv_ev(lab[:1].upper() + lab[1:], _sm_money(liq), "token_data" if not str(lsrc or "").endswith("/pools") else "token_pools", lsrc, "get_token_overview"))
+    vol, vsrc = mfield("volume_24h_usd")
+    if isinstance(vol, (int, float)):
+        out.append(_inv_ev("24h volume", _sm_money(vol), "token_data", vsrc, "get_token_overview"))
+    hc = (ctx.get("extras") or {}).get("holders_count")
+    if isinstance(hc, (int, float)) and not isinstance(hc, bool):
+        out.append(_inv_ev("Holder count (token info)", f"{int(hc):,}", "token_info", _inv_src(ctx, (mfield("name")[1])), "get_token_overview"))
+    tp = ctx.get("top_pool") or {}
+    if tp:
+        tsrc = tp.get("source")
+        if isinstance(tp.get("liquidity_usd"), (int, float)):
+            out.append(_inv_ev(f"Main-pool liquidity ({tp.get('name')})", _sm_money(tp["liquidity_usd"]), "token_pools", tsrc, "get_token_overview"))
+        tx = tp.get("txns_24h") or {}
+        if tx.get("buys") is not None and tx.get("sells") is not None:
+            out.append(_inv_ev("Main pool 24h buys / sells", f"{tx['buys']} buys / {tx['sells']} sells", "token_pools", tsrc, "get_token_overview"))
+    for key, rng in (("pool_ohlcv_1h", "1H"), ("pool_ohlcv_24h", "24H")):
+        r = results.get(key)
+        if r and r[1].get("available") and r[1].get("price_change_pct") is not None and tp.get("address"):
+            tf = RANGE_PARAMS[rng]["timeframe"]
+            out.append(_inv_ev(f"Main-pool price change ({rng}, OHLCV)", _sm_pct(r[1]["price_change_pct"]), "pool_ohlcv",
+                               _inv_src(ctx, pool_ohlcv_path(tp["address"], tf)), f"get_pool_ohlcv ({rng})"))
+    if activity is not None:
+        asrc = _inv_src(ctx, (ctx.get("pools") or [{}])[0].get("source") if ctx.get("pools") else None)
+        if activity.get("pools_found") is not None:
+            out.append(_inv_ev("Pools trading the token", activity["pools_found"], "token_pools", asrc, "get_new_pool_activity"))
+            out.append(_inv_ev("Pools opened in the last 24h", activity.get("pools_created_last_24h", 0), "token_pools", asrc, "get_new_pool_activity"))
+        if activity.get("new_pool_liquidity"):
+            out.append(_inv_ev("Liquidity in pools opened in the last 24h", activity["new_pool_liquidity"], "token_pools", asrc, "get_new_pool_activity"))
+        if activity.get("liquidity_all_pools"):
+            out.append(_inv_ev("Liquidity across all pools", activity["liquidity_all_pools"], "token_pools", asrc, "get_new_pool_activity"))
+        if activity.get("volume_1h_vs_24h_hourly_avg"):
+            out.append(_inv_ev("Last-hour volume vs 24h hourly average", activity["volume_1h_vs_24h_hourly_avg"], "token_pools", asrc, "get_new_pool_activity"))
+    r = results.get("top_holders")
+    if r and r[1].get("available") and hb:
+        hsrc = hb.get("source")
+        out.append(_inv_ev("Top-10 holder share (raw top-10 figure)", f"{hb['raw_top10_pct']}%", "top_holders", hsrc, "get_top_holders"))
+        if hb.get("lp_share_pct") is not None:
+            out.append(_inv_ev("Identified LP / pool wallets within the top 10", f"{hb['lp_share_pct']}%", "top_holders + token_pools", hsrc, "get_top_holders"))
+        if hb.get("staked_share_pct") is not None:
+            out.append(_inv_ev("Known staked share (CoinGecko-labelled)", f"{hb['staked_share_pct']}%", "top_holders", hsrc, "get_top_holders"))
+        if hb.get("unclassified_pct") is not None:
+            out.append(_inv_ev("Unclassified top-10 remainder", f"{hb['unclassified_pct']}%", "top_holders", hsrc, "get_top_holders"))
+    r = results.get("mint_authorities")
+    if r and r[1].get("available"):
+        rsrc = (ctx.get("rpc") or {}).get("source") or "Solana RPC getAccountInfo"
+        out.append(_inv_ev("Mint authority (fresh RPC read)", _sn_short(r[1].get("mint_authority")), "Solana RPC getAccountInfo", rsrc, "get_mint_authorities"))
+        out.append(_inv_ev("Freeze authority (fresh RPC read)", _sn_short(r[1].get("freeze_authority")), "Solana RPC getAccountInfo", rsrc, "get_mint_authorities"))
+    scored = ctx.get("scored") or {}
+    if scored.get("score") is not None:
+        out.append(_inv_ev("TailLens risk score (main pool)", f"{scored.get('score')} ({scored.get('verdict')})", "risk engine",
+                           "TailLens risk engine (Python)", "calculate_risk_signals"))
+    return out[:_SENTINEL_INVESTIGATE_MAX_EVIDENCE]
+
+
+def _investigation_explanations(events: list[dict], ctx: dict, results: dict, activity: dict | None, raw: dict, hb: dict | None) -> list[str]:
+    """Rule-based POSSIBLE explanations, always hedged. Figures come from the
+    evidence display strings only; nothing is stated as a cause."""
+    out: list[str] = []
+    rules = [e["rule"] for e in events]
+    tp = ctx.get("top_pool") or {}
+    o1 = results.get("pool_ohlcv_1h")
+    ch1 = o1[1].get("price_change_pct") if o1 and o1[1].get("available") else None
+    act = activity or {}
+    if "liquidity_drop" in rules:
+        out.append("A drop in main-pool liquidity is consistent with a liquidity provider withdrawing part of the pool; the public data does not show who withdrew or why.")
+        if (act.get("pools_found") or 0) > 1 and act.get("liquidity_all_pools"):
+            out.append(f"The token trades in {act['pools_found']} pools ({act['liquidity_all_pools']} across all pools), so some liquidity may have moved to another pool; current reserves alone cannot confirm that.")
+        if ch1 is not None:
+            out.append(f"The main pool's price changed {_sm_pct(ch1)} over the last hour; lower liquidity could make price moves larger for the same trade size.")
+    if "price_move" in rules:
+        before = len(out)
+        r1 = raw.get("r1")
+        if r1 is not None and r1 >= 2:
+            out.append(f"Last-hour volume is {act.get('volume_1h_vs_24h_hourly_avg')} the 24h hourly average, which may indicate the move coincides with a burst of recent trading.")
+        elif r1 is not None and r1 <= 0.5:
+            out.append(f"Last-hour volume is only {act.get('volume_1h_vs_24h_hourly_avg')} the 24h hourly average, so the move may have happened earlier rather than in the last hour.")
+        liq = tp.get("liquidity_usd")
+        if isinstance(liq, (int, float)) and liq < SUMMARY_THIN_LIQUIDITY_USD:
+            out.append(f"With {_sm_money(liq)} of main-pool liquidity, comparatively small trades could move the price.")
+        if raw.get("fresh"):
+            out.append(f"{raw['fresh']} new pool(s) for the token opened in the last 24h, which could be consistent with launch or listing activity.")
+        if len(out) == before:
+            out.append("The fetched volume, liquidity and new-pool data do not point to a specific explanation; the move may reflect order flow in this pool.")
+    if "top10_concentration" in rules:
+        if hb and hb.get("lp_share_pct") is not None:
+            out.append(f"Identified LP / pool wallets hold {hb['lp_share_pct']}% of supply within the top 10, so changes in pool reserves may account for part of the raw top-10 change.")
+        else:
+            out.append("The raw top-10 figure includes any LP, staking or exchange wallets, so the rise could reflect pool or exchange balances rather than individual holders; the available data cannot separate them.")
+    if "holder_drop" in rules:
+        out.append("A lower holder count may reflect wallets selling their full balance or consolidating into fewer wallets; the data does not show which.")
+    if "authority_change" in rules:
+        out.append("An authority change can reflect a planned administrative action, such as revoking or transferring an authority; the on-chain data cannot show the intent.")
+        rpc = ctx.get("rpc")
+        if rpc and rpc.get("mint_authority"):
+            out.append("A mint authority that is still set could allow new supply to be minted; whether it will be used cannot be known from the data.")
+        if rpc and rpc.get("freeze_authority"):
+            out.append("A freeze authority that is still set could allow holder balances to be frozen; whether it will be used cannot be known from the data.")
+    if "sell_pressure" in rules:
+        out.append("Sell-heavy recent trades may reflect some holders taking profit or exiting positions; this describes trade flow only and says nothing about intent.")
+        if raw.get("buys") is not None and raw.get("sells") is not None:
+            out.append(f"Over 24h the main pool shows {raw['buys']} buys and {raw['sells']} sells, which may help show whether the skew is short-lived.")
+    seen, uniq = set(), []
+    for s in out:
+        if s not in seen:
+            seen.add(s)
+            uniq.append(s)
+    return uniq[:8]
+
+
+def _investigation_unknowns(events: list[dict], ctx: dict, alert_mode: str) -> list[str]:
+    out: list[str] = []
+    for st in ctx.get("steps") or []:
+        if st.get("status") in ("unavailable", "fallback", "partial"):
+            out.append(f"{st.get('tool')}: {st.get('detail')}")
+    if ctx.get("mode") == "sample":
+        out.append("SAMPLE mode: top holders and the Solana RPC authority read are not queried, so they could not be verified.")
+    rules = {e["rule"] for e in events}
+    if "liquidity_drop" in rules:
+        out.append("Liquidity history between checks is not available - CoinGecko pool data gives current reserves only.")
+    hb = ctx.get("_inv_hb")
+    if hb and not hb.get("adjusted_available"):
+        out.append("Adjusted holder concentration (excluding LP / staking wallets) cannot be established from the available data.")
+    if alert_mode != ctx.get("mode"):
+        out.append(f"The alert was raised on {alert_mode.upper()} data but the fresh fetch returned {str(ctx.get('mode')).upper()} data, so the two are not directly comparable.")
+    for u in ((ctx.get("signals") or {}).get("unknowns") or [])[:4]:
+        out.append(u)
+    out.append("Who initiated the change, and why, cannot be determined from public market data.")
+    seen, uniq = set(), []
+    for s in out:
+        if s not in seen:
+            seen.add(s)
+            uniq.append(s)
+    return uniq[:9]
+
+
+def _rules_investigation_sections(facts: dict, observed_at: str) -> dict:
+    """Labelled rule-based report from the same evidence (no Gemini)."""
+    sample = facts.get("data_mode") == "SAMPLE"
+    alert = facts.get("alert") or {}
+    changed = [f"{ev['severity'].upper()} · {ev['title']}: {ev['message']}" for ev in alert.get("events") or []]
+    shows = [f"{it['label']}: {it['display']} [{it['endpoint']}]" for it in facts.get("fresh_data") or []]
+    hc = facts.get("holder_concentration")
+    if hc:
+        shows.append("Holder methodology: " + hc["methodology"])
+    return {
+        "what_changed": ("SAMPLE data (built-in sample figures, not live):\n" if sample else "") + "\n".join("- " + c for c in changed),
+        "data_shows": "\n".join("- " + s for s in shows) if shows else "- No fresh figures could be fetched for this token.",
+        "possible_explanations": "\n".join("- " + s for s in facts.get("possible_explanations") or [])
+                                 + "\n- These are possible explanations only - correlation is not causation, and none is confirmed by the data.",
+        "unknowns": "\n".join("- " + s for s in facts.get("unknowns") or []),
+        "observed_at": observed_at,
+    }
+
+
+def _investigation_sections(text: str) -> dict | None:
+    keys = {"what changed": "what_changed", "unknowns": "unknowns", "what remains unknown": "unknowns",
+            "possible explanations": "possible_explanations"}
+    out = {"what_changed": "", "data_shows": "", "possible_explanations": "", "unknowns": ""}
+    current = None
+    for raw_line in (text or "").splitlines():
+        line = raw_line.strip().replace("**", "").replace("__", "")
+        m = _INVESTIGATE_HEAD_RE.match(line)
+        if m:
+            head = m.group(1).lower()
+            current = keys.get(head, "data_shows")
+            out[current] = m.group(2).strip()
+        elif current and line:
+            out[current] += (" " + line) if out[current] else line
+    return out if all(out.values()) else None
+
+
+def _investigation_check_draft(text: str, facts: dict) -> tuple[dict | None, str | None]:
+    """(sections, None) when Gemini's draft may be shown, else (None, reason)."""
+    if not text or not text.strip():
+        return None, "Gemini returned an empty draft"
+    if len(text) > _SENTINEL_INVESTIGATE_MAX_DRAFT_CHARS:
+        return None, "Gemini's draft was longer than the report limit"
+    sections = _investigation_sections(text)
+    if sections is None:
+        return None, "Gemini's draft did not have the four required sections"
+    clean = _DISCLAIMER_RE.sub(" ", text)
+    ungrounded = _summary_ungrounded(clean, facts)
+    if ungrounded:
+        return None, "Gemini's draft quoted figures not in the tool data (" + ", ".join(ungrounded[:4]) + ")"
+    if _SENTINEL_ADVICE_RE.search(clean):
+        return None, "Gemini's draft used advice or prediction language"
+    if _INVESTIGATE_ACCUSE_RE.search(text):
+        return None, "Gemini's draft used accusatory wording"
+    if _summary_unhedged(text):
+        return None, "Gemini's draft stated a cause as fact"
+    if not _SUMMARY_HEDGE_RE.search(sections["possible_explanations"]):
+        return None, "Gemini's possible explanations were not hedged"
+    if facts.get("data_mode") == "SAMPLE" and "sample" not in text.lower():
+        return None, "Gemini's draft did not label the SAMPLE data"
+    return sections, None
+
+
+async def _gemini_investigation(facts: dict) -> tuple:
+    prompt = (
+        "You are the investigation step of TailLens Sentinel, a monitor for one Solana token. A monitoring rule fired and the "
+        "research agent has just fetched fresh data with its tools. Using ONLY the JSON facts below, write four short plain-text "
+        "sections, each starting on its own line with exactly one of these headings: 'What changed:', 'What the data shows:', "
+        "'Possible explanations:', 'Unknowns:'. 'What changed' restates the alert events and their figures. 'What the data shows' "
+        "describes only the fresh_data items and names the endpoint each came from. 'Possible explanations' must be hedged "
+        "('may', 'could', 'is consistent with') - correlation is not causation, so never state a cause as fact; you may use the "
+        "possible_explanations list. 'Unknowns' lists what could not be verified (see unknowns). Rules: copy figures exactly as "
+        "written in the facts; never calculate, round, estimate or invent a number, and leave out any figure that is not in the "
+        "facts. When you mention holder concentration, say which figure it is based on (the raw top-10 figure, or the top-10 "
+        "share excluding identified LP/pool wallets) and never present an adjusted figure that is not in holder_concentration. "
+        "Describe trading flow only as 'buys' and 'sells'; never accuse anyone of manipulation, a rug pull, a scam, fraud or "
+        "dumping. No investment advice, no recommendations, no price predictions. If data_mode is SAMPLE, say the figures are "
+        "SAMPLE data. No markdown, no bullet points.\n\nFACTS:\n" + json.dumps(facts, ensure_ascii=False)
+    )
+    return await _gemini_generate(prompt)
+
+
+async def _sentinel_investigation(address: str, token: dict, alert_mode: str, events: list[dict],
+                                  alert_checked_at: str | None, trigger: str, deadline: float) -> dict:
+    """Run the Research Agent tools for one alert and build the report."""
+    ctx = _agent_ctx(address)
+    ctx["deadline"] = deadline
+    observed_at = _now_iso()
+    step, _overview = await _inv_tool(_tool_overview(ctx), "get_token_overview")  # not-found / upstream propagate
+    ctx["steps"].append(step)
+    if ctx.get("memo") is None:
+        raise _AgentUpstream(CoinGeckoError("token overview unavailable"))
+    if ctx["top_pool"]:
+        ctx["scored"] = score_pool(ctx["top_pool"])
+        ctx["steps"].append({"tool": "score_pool (risk engine)", "status": "ok", "detail": f"Main pool {ctx['top_pool'].get('name')}"})
+    wanted: set = set()
+    for e in events:
+        wanted.update(_SENTINEL_INVESTIGATE_RULE_TOOLS.get(e["rule"], ()))
+    jobs: dict = {}
+    if "top_holders" in wanted:
+        jobs["top_holders"] = _inv_tool(_tool_top_holders(ctx), "get_top_holders")
+    if "mint_authorities" in wanted:
+        jobs["mint_authorities"] = _inv_tool(_tool_mint_authorities(ctx), "get_mint_authorities")
+    if "pool_ohlcv_1h" in wanted:
+        jobs["pool_ohlcv_1h"] = _inv_tool(_tool_pool_ohlcv(ctx, "1H"), "get_pool_ohlcv (1H)")
+    if "pool_ohlcv_24h" in wanted:
+        jobs["pool_ohlcv_24h"] = _inv_tool(_tool_pool_ohlcv(ctx, "24H"), "get_pool_ohlcv (24H)")
+    done = await asyncio.gather(*jobs.values()) if jobs else []
+    results = dict(zip(jobs.keys(), done))
+    for st, _res in done:
+        ctx["steps"].append(st)
+    activity, raw = None, {}
+    if "pool_activity" in wanted and ctx.get("top_pool"):
+        # related pool activity from the token's pools already fetched by the overview - no extra API call
+        activity, raw = _ev_pool_activity(ctx["top_pool"], {"pools": ctx.get("pools") or []})
+        ctx["steps"].append({"tool": "get_new_pool_activity (token pools)", "status": "sample" if ctx["mode"] == "sample" else "ok",
+                             "detail": "Related pool activity from the token's pools fetched by get_token_overview (no extra API call)"})
+    await _tool_risk_signals(ctx)
+    ctx["steps"].append({"tool": "calculate_risk_signals", "status": "ok", "detail": "Python risk engine - the model never computes scores"})
+    hb = _holder_breakdown(ctx["holders"], ctx.get("pools")) if results.get("top_holders") and ctx.get("holders") else None
+    ctx["_inv_hb"] = hb
+    evidence = _investigation_evidence(ctx, results, activity, hb)
+    sample = ctx["mode"] == "sample"
+    signals = ctx.get("signals") or {}
+    facts = {
+        "token": {"name": token.get("name") or _memo_value(ctx["memo"], "name"), "symbol": token.get("symbol") or _memo_value(ctx["memo"], "symbol")},
+        "data_mode": "SAMPLE" if sample else "LIVE",
+        # timestamps are kept out of the facts on purpose: their digits would widen the
+        # grounding check, and the observation timestamp is set by Python, never by Gemini
+        "alert": {"data_mode": alert_mode.upper(), "events": events},
+        "fresh_data": [{"label": it["label"], "display": it["display"], "endpoint": it["endpoint"]} for it in evidence],
+        "holder_concentration": _holder_facts(hb),
+        "risk_engine": {"risk_signals": signals.get("risk") or [], "positive_signals": signals.get("positive") or []},
+        "possible_explanations": _investigation_explanations(events, ctx, results, activity, raw, hb),
+        "unknowns": _investigation_unknowns(events, ctx, alert_mode),
+        "thresholds": _sentinel_facts({}, alert_mode, [])["thresholds"],
+    }
+    rules_sections = _rules_investigation_sections(facts, observed_at)
+    text, model, note = None, None, None
+    sections = None
+    if not os.environ.get("GEMINI_API_KEY"):
+        note = "Gemini unavailable (GEMINI_API_KEY not set)"
+    else:
+        budget = deadline - time.monotonic() - 2
+        if budget < 3:
+            note = "Gemini skipped to respect the investigation time budget"
+        else:
+            try:
+                text, model = await asyncio.wait_for(_gemini_investigation(facts), timeout=min(20.0, budget))
+            except asyncio.TimeoutError:
+                text, model = None, "timed out inside the request deadline"
+            if text:
+                sections, note = _investigation_check_draft(text, facts)
+            else:
+                note = f"Gemini unavailable ({model})"
+    if sections is not None and note is None:
+        source, summary_mode = "gemini", "gemini"
+        sections = dict(sections, observed_at=observed_at)
+        label = "AI investigation by Google Gemini - checked against the tool data" + (" (SAMPLE data)" if sample else "")
+        ctx["steps"].append({"tool": "write_investigation (Gemini)", "status": "ok", "detail": f"Google Gemini ({model}); draft passed grounding and wording checks"})
+    else:
+        source, summary_mode, model = "rules", "rule-based", None
+        sections = rules_sections
+        label = "Rule-based investigation summary" + (" (SAMPLE data)" if sample else "")
+        ctx["steps"].append({"tool": "write_investigation (rule-based)", "status": "fallback" if text else "ok",
+                             "detail": (note or "rule-based") + " - rule-based report from the same evidence"})
+    return {
+        "token_address": address,
+        "token": facts["token"],
+        "trigger": trigger,
+        "mode": ctx["mode"],
+        "data_label": "SAMPLE" if sample else "LIVE",
+        "alert_mode": alert_mode,
+        "alert_checked_at": alert_checked_at,
+        "label": label,
+        "source": source,
+        "summary_mode": summary_mode,
+        "model": model,
+        "note": note,
+        "sections": {k: sections.get(k) for k in SENTINEL_INVESTIGATE_SECTIONS},
+        "evidence": evidence,
+        "holder_concentration": hb,
+        "steps": ctx["steps"],
+        "facts": facts,
+        "observed_at": observed_at,
+        "generated_at": _now_iso(),
+    }
+
+
+@app.post("/api/sentinel/investigate")
+async def api_sentinel_investigate(payload: dict, request: Request):
+    """P1: run the Research Agent's tools for one Sentinel alert and return an
+    evidence-based investigation report (Gemini-written and verified, or a
+    labelled rule-based report). ``trigger`` is "auto" (warning / critical
+    alerts only, 30-minute cooldown per token + rule) or "manual"."""
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "Invalid request payload"}, status_code=400)
+    tok_in = payload.get("token") if isinstance(payload.get("token"), dict) else {}
+    address = str(tok_in.get("address") or "").strip()
+    if not address or not _addr_ok(address):
+        return _bad_addr()
+    events = _sentinel_clean_events(payload.get("events"))
+    if events is None:
+        return JSONResponse({"error": "events must be a non-empty list of Sentinel events"}, status_code=400)
+    trigger = payload.get("trigger", "manual")
+    if trigger not in ("auto", "manual"):
+        return JSONResponse({"error": "trigger must be 'auto' or 'manual'"}, status_code=400)
+    alert_mode = "sample" if payload.get("mode") == "sample" else "live"
+    checked = payload.get("alert_checked_at")
+    alert_checked_at = checked if isinstance(checked, str) and len(checked) <= 40 and _sn_time(checked) is not None else None
+    token = {"name": str(tok_in.get("name") or "")[:60] or None, "symbol": str(tok_in.get("symbol") or "")[:20] or None}
+    now = time.monotonic()
+    auto_rules = sentinel_auto_investigate_rules(events)
+    if trigger == "auto":
+        if not auto_rules:
+            return JSONResponse({"error": "Info-level alerts are not investigated automatically - use the Investigate button.",
+                                 "reason": "info_manual_only"}, status_code=400)
+        _investigate_cooldown_prune(now)
+        if all(_investigate_cooling(address, r, now) > 0 for r in auto_rules):
+            left = max(_investigate_cooling(address, r, now) for r in auto_rules)
+            return JSONResponse({
+                "status": "skipped", "reason": "cooldown", "retry_after_s": int(math.ceil(left)),
+                "note": "Auto-investigation skipped: this token and rule were investigated automatically less than 30 minutes ago. "
+                        "Use Re-run investigation to run it now.",
+                "generated_at": _now_iso(),
+            })
+    limited = _ai_rate_check(request)  # shared with the other AI endpoints
+    if limited is not None:
+        return limited
+    if trigger == "auto":
+        for r in auto_rules:  # at most one automatic run per token + rule per cooldown window
+            _SENTINEL_INVESTIGATE_COOLDOWN[(address, r)] = now
+    started = time.monotonic()
+    deadline = started + _SENTINEL_INVESTIGATE_DEADLINE_S
+    try:
+        report = await asyncio.wait_for(
+            _sentinel_investigation(address, token, alert_mode, events, alert_checked_at, trigger, deadline),
+            timeout=_SENTINEL_INVESTIGATE_DEADLINE_S,
+        )
+    except _AgentNotFound:
+        return JSONResponse({"error": "Token not found on CoinGecko and not a built-in SAMPLE token - nothing to investigate."}, status_code=404)
+    except _AgentUpstream as exc:
+        return _cg_upstream_error(exc.exc) or JSONResponse({"error": "CoinGecko is temporarily unavailable - please retry the investigation."}, status_code=502)
+    except asyncio.TimeoutError:
+        return JSONResponse({"error": f"The investigation hit its {_SENTINEL_INVESTIGATE_DEADLINE_S:g}s time budget - please retry."}, status_code=504)
+    except Exception as exc:  # noqa: BLE001 - never a bare 500; the alert itself is untouched
+        return JSONResponse({"error": f"Investigation failed ({type(exc).__name__})"}, status_code=500)
+    return JSONResponse({"status": "ok", "investigation": report, "generated_at": report["generated_at"]})
