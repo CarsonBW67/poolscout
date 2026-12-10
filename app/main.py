@@ -4253,8 +4253,8 @@ else if (aiPanelOpen) closeAIPanel();
 }
 initV3();
 // ---------------------------------------------------------------------------
-// v4 Sentinel tab - watchlist monitoring WHILE THIS PAGE IS OPEN (setInterval
-// in this tab only; no background/24-7 claim). The server reads the data
+// v4 Sentinel tab - watchlist monitoring WHILE THIS PAGE IS OPEN (a
+// self-rescheduling setTimeout in this tab only; no background/24-7 claim). The server reads the data
 // (GET /api/sentinel/check), diffs snapshots with one pure rule function
 // (POST /api/sentinel/diff) and writes the briefing (POST /api/sentinel/explain,
 // Gemini or a labelled rule-based fallback). The browser stores the watchlist
@@ -4274,8 +4274,9 @@ let sentinelWatch = [];
 let sentinelAlerts = [];
 let sentinelSettings = { auto: false, interval: 15, webhook: '' };
 let sentinelRules = null;
-let sentinelTimer = null;
-let sentinelNextAt = null;
+let sentinelTimer = null;      // pending setTimeout handle for the next auto-check cycle (null = none armed)
+let sentinelNextAt = null;     // when that pending cycle will start (ms epoch)
+let sentinelTimerGen = 0;      // bumped on every stop/re-arm so a cycle already running can never re-arm a stale timer
 let sentinelBooted = false;
 let sentinelAllRunning = false;
 const sentinelBusy = new Set();
@@ -4478,8 +4479,8 @@ async function sentinelCheckOne(addr) {
   }
 }
 async function sentinelCheckAll(fromTimer) {
-  if (sentinelAllRunning) return;
-  if (!sentinelWatch.length) { if (!fromTimer) sentinelStatus('Add a token to the watchlist first.'); return; }
+  if (sentinelAllRunning) return null;
+  if (!sentinelWatch.length) { if (!fromTimer) sentinelStatus('Add a token to the watchlist first.'); return null; }
   sentinelAllRunning = true;
   const btn = document.getElementById('sentinel-checkall-btn');
   if (btn) btn.disabled = true;
@@ -4489,24 +4490,56 @@ async function sentinelCheckAll(fromTimer) {
       sentinelStatus('Checking ' + (i + 1) + ' of ' + addrs.length + '…');
       await sentinelCheckOne(addrs[i]);  // one at a time: stays inside the CoinGecko rate budget
     }
-    sentinelStatus('Checked ' + addrs.length + ' token' + (addrs.length === 1 ? '' : 's') + ' at ' + fmtStamp() + '.' + sentinelAutoText());
+    const msg = 'Checked ' + addrs.length + ' token' + (addrs.length === 1 ? '' : 's') + ' at ' + fmtStamp() + '.';
+    sentinelStatus(msg + sentinelAutoText());
+    return msg;
   } finally {
     sentinelAllRunning = false;
     if (btn) btn.disabled = false;
-    if (fromTimer) sentinelNextAt = Date.now() + sentinelSettings.interval * 60000;
   }
 }
 function sentinelAutoText() {
   if (!sentinelSettings.auto || !sentinelTimer) return '';
   return ' Auto-check every ' + sentinelSettings.interval + ' min while this page is open' + (sentinelNextAt ? ' (next ≈ ' + fmtStamp(new Date(sentinelNextAt).toISOString()).slice(0, 5) + ')' : '') + '.';
 }
-function sentinelApplyTimer() {
-  if (sentinelTimer) { clearInterval(sentinelTimer); sentinelTimer = null; sentinelNextAt = null; }
-  if (sentinelSettings.auto && sentinelWatch.length) {
-    const ms = sentinelSettings.interval * 60000;
-    sentinelTimer = setInterval(() => { sentinelCheckAll(true); }, ms);
-    sentinelNextAt = Date.now() + ms;
+// Fix 3: auto-check is a self-rescheduling setTimeout (no fixed-rate timer). The
+// next cycle is armed only after the previous cycle has finished, so the gap
+// between cycles is the selected interval and sentinelNextAt is the real start
+// of the next cycle. At most one timeout is pending; stopping auto-check or
+// changing the interval bumps sentinelTimerGen, so a cycle that is still
+// running when that happens finishes without re-arming (no orphaned timers).
+function sentinelStopTimer() {
+  if (sentinelTimer) clearTimeout(sentinelTimer);
+  sentinelTimer = null;
+  sentinelNextAt = null;
+  sentinelTimerGen += 1;
+}
+function sentinelScheduleNext() {
+  if (sentinelTimer) { clearTimeout(sentinelTimer); sentinelTimer = null; }
+  sentinelNextAt = null;
+  if (!sentinelSettings.auto || !sentinelWatch.length) return;
+  const gen = sentinelTimerGen;
+  const ms = sentinelSettings.interval * 60000;
+  sentinelNextAt = Date.now() + ms;
+  sentinelTimer = setTimeout(() => { sentinelAutoCycle(gen); }, ms);
+}
+async function sentinelAutoCycle(gen) {
+  if (gen !== sentinelTimerGen) return;  // stopped or re-armed after this timeout was set
+  sentinelTimer = null;
+  sentinelNextAt = null;
+  let msg = null;
+  try {
+    msg = await sentinelCheckAll(true);  // the existing in-flight guard (sentinelAllRunning) still prevents overlap
+  } finally {
+    if (gen === sentinelTimerGen) {
+      sentinelScheduleNext();  // one full interval after this cycle finished
+      if (msg) sentinelStatus(msg + sentinelAutoText());  // now shows the real next-check time
+    }
   }
+}
+function sentinelApplyTimer() {
+  sentinelStopTimer();
+  sentinelScheduleNext();
 }
 function sentinelSetAuto(on) {
   sentinelSettings.auto = !!on;
@@ -7547,8 +7580,8 @@ SENTINEL_RULES = [
      "threshold": f"holder count down >= {SENTINEL_HOLDER_DROP_PCT:g}%",
      "compares": "baseline (fires once when crossed)", "endpoints": ["token_holders_chart"]},
     {"id": "authority_change", "title": "Mint/freeze authority changed", "severity": "critical",
-     "threshold": "mint or freeze authority differs from baseline",
-     "compares": "baseline (fires on each new change)", "endpoints": ["Solana RPC getAccountInfo"]},
+     "threshold": "mint or freeze authority differs from the last check (from the baseline when the last check is unavailable)",
+     "compares": "last check (fires on each change, including a return to the baseline value)", "endpoints": ["Solana RPC getAccountInfo"]},
     {"id": "sell_pressure", "title": "Recent trades skew to sells", "severity": "info",
      "threshold": f"sells >= {SENTINEL_SELL_SHARE_PCT:g}% of the last {SENTINEL_SELL_WINDOW} trades' USD volume",
      "compares": "now (fires once when crossed)", "endpoints": ["token_trades"]},
@@ -7803,6 +7836,14 @@ def _sn_time(value) -> datetime | None:
         return None
 
 
+def _sn_utc(dt: datetime | None) -> datetime | None:
+    """Fix 1: comparable timestamps - a naive value is read as UTC (CoinGecko
+    and _now_iso are UTC), so naive vs aware never raises."""
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+
 def _sn_ev(label: str, value, display: str, sec: dict | None, endpoint: str | None = None) -> dict:
     return {
         "label": label,
@@ -7827,10 +7868,17 @@ def sentinel_diff(baseline: dict | None, last: dict | None, current: dict | None
     """PURE event diff for one token. ``baseline`` = first snapshot, ``last`` =
     previous check (defaults to baseline), ``current`` = this check.
 
-    - liquidity drop / price move compare against the LAST check;
-    - top-10 share, holder count and authorities compare against the
-      BASELINE and fire once when the threshold is crossed (not again on
-      every later check while it stays crossed);
+    - liquidity drop / price move compare against the LAST check; a
+      remove-liquidity event counts only when its timestamp is valid and
+      strictly newer than the last check (undated events are excluded and
+      reported under ``skipped``);
+    - top-10 share and holder count compare against the BASELINE and fire
+      once when the threshold is crossed (not again on every later check
+      while it stays crossed);
+    - authorities compare the LAST check with the current one: every change
+      between consecutive checks fires, including a return to the baseline
+      value (the baseline stays in the message/evidence as context); with no
+      usable last check they compare against the baseline;
     - sell pressure looks at the current trades and fires once when crossed.
     A rule whose inputs are unavailable on either side is skipped (listed
     under ``skipped`` with the reason) - never guessed."""
@@ -7863,18 +7911,30 @@ def sentinel_diff(baseline: dict | None, last: dict | None, current: dict | None
         prev_liq, cur_liq = _sn_finite(prev_sec.get("value_usd")), _sn_finite(cur_sec.get("value_usd"))
         drop = (prev_liq - cur_liq) / prev_liq * 100.0 if prev_liq and cur_liq is not None and prev_liq > 0 else None
         big_removes = []
+        undated = 0  # Fix 1: remove-events that cannot be time-filtered
         ev_sec = _sn_section(current, "liquidity_events")
-        last_at = _sn_time(last.get("checked_at"))
+        last_at = _sn_utc(_sn_time(last.get("checked_at")))
         if ev_sec and cur_liq and cur_liq > 0:
             for e in ev_sec.get("events") or []:
                 if not isinstance(e, dict) or e.get("kind") != "remove":
                     continue
-                t, vol = _sn_time(e.get("time")), _sn_finite(e.get("volume_usd"))
-                if vol is None or (last_at and t and t <= last_at):
-                    continue  # only events after the last check
+                t, vol = _sn_utc(_sn_time(e.get("time"))), _sn_finite(e.get("volume_usd"))
+                if vol is None:
+                    continue
+                if t is None or last_at is None:
+                    undated += 1  # no valid time on the event or the last check: never treated as new
+                    continue
+                if t <= last_at:
+                    continue  # only events strictly after the last check
                 share = vol / cur_liq * 100.0
                 if share >= SENTINEL_REMOVE_EVENT_SHARE_PCT:
                     big_removes.append((e, vol, share))
+        if undated:
+            if last_at is None:
+                why = f"the last check has no valid timestamp, so {undated} remove-liquidity event(s) could not be time-filtered"
+            else:
+                why = f"{undated} remove-liquidity event(s) had no valid timestamp and could not be time-filtered"
+            skip("liquidity_drop", f"{why}; they were excluded from the large-removal check (the liquidity %-drop check still ran)")
         if (drop is not None and drop >= SENTINEL_LIQ_DROP_PCT) or big_removes:
             sev = "critical" if drop is not None and drop >= SENTINEL_LIQ_DROP_CRITICAL_PCT else "warning"
             parts, evidence = [], [
@@ -7952,19 +8012,30 @@ def sentinel_diff(baseline: dict | None, last: dict | None, current: dict | None
                 ],
             })
 
-    # 5. mint / freeze authority differs from baseline -> CRITICAL (each new change)
+    # 5. mint / freeze authority changed since the last check -> CRITICAL (each change, incl. back to baseline)
     a_base, a_cur = _sn_section(baseline, "authorities"), _sn_section(current, "authorities")
     a_last = _sn_section(last, "authorities") if last_ok else None
     if not a_base or not a_cur:
         skip("authority_change", "authority read unavailable on the baseline or current check")
     else:
+        # Fix 2: change detection is LAST check -> current check, so a return to
+        # the baseline value (B -> A) fires too; B -> B stays silent. With no
+        # usable last check (unavailable / other data mode) compare to baseline.
+        a_ref = a_last if a_last is not None else a_base
         changed, evidence = [], []
         for key, label in (("mint_authority", "Mint authority"), ("freeze_authority", "Freeze authority")):
-            b, c = a_base.get(key), a_cur.get(key)
-            if b != c and (a_last is None or a_last.get(key) != c):
+            b, p, c = a_base.get(key), a_ref.get(key), a_cur.get(key)
+            if p == c:
+                continue  # unchanged since the last check: no repeat alert
+            if p == b:  # previous value is the baseline value (first change, or fallback) - wording as before
                 changed.append(f"{label.lower()} changed from {_sn_short(b)} at baseline to {_sn_short(c)} now")
                 evidence.append(_sn_ev(f"{label} (baseline)", b, _sn_short(b), a_base))
-                evidence.append(_sn_ev(f"{label} (now)", c, _sn_short(c), a_cur))
+            else:
+                ctx = "back to its baseline value" if c == b else f"baseline: {_sn_short(b)}"
+                changed.append(f"{label.lower()} changed from {_sn_short(p)} at the last check to {_sn_short(c)} now ({ctx})")
+                evidence.append(_sn_ev(f"{label} (baseline)", b, _sn_short(b), a_base))
+                evidence.append(_sn_ev(f"{label} (last check)", p, _sn_short(p), a_ref))
+            evidence.append(_sn_ev(f"{label} (now)", c, _sn_short(c), a_cur))
         if changed:
             events.append({
                 "rule": "authority_change", "title": _SENTINEL_RULE_TITLES["authority_change"], "severity": "critical",
