@@ -12,9 +12,11 @@ from fastapi.responses import HTMLResponse, JSONResponse
 import asyncio
 import hashlib
 import json
+import math
 import os
 import re
 import time
+import weakref
 from datetime import datetime, timezone
 
 import httpx
@@ -37,13 +39,28 @@ from app.coingecko import (
     get_sample_pools_for_token,
     get_sample_token,
     list_sample_token_addresses,
+    # v4 Sentinel
+    SAMPLE_SOURCE_TAG,
+    fetch_pool_liquidity_events_live,
+    fetch_pool_state_live,
+    fetch_token_holders_chart_live,
+    fetch_token_pools_live,
+    fetch_token_price_simple_live,
+    fetch_token_trades_live,
+    get_sample_holders_chart,
+    get_sample_liquidity_events,
+    get_sample_pool_state,
+    get_sample_token_price,
+    get_sample_token_trades,
+    sentinel_paths,
+    sentinel_unavailable,
 )
 from app.scoring import score_pool
 
 app = FastAPI(title="PoolScout")
 
 # ---------------------------------------------------------------------------
-# Frontend — single-page app, light UI, five tabs (Scout / Diligence / Trends / Share / Summary).
+# Frontend — single-page app, light UI, six tabs (Scout / Diligence / Trends / Share / Summary / Sentinel).
 # ---------------------------------------------------------------------------
 INDEX_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -1100,6 +1117,57 @@ body.no-scroll { overflow: hidden; }
   .chart-tip { white-space: normal; }
   .ai-panel-head, .ai-panel-tools, .ai-panel-list { padding-left: 14px; padding-right: 14px; }
 }
+/* ---------- v4: Sentinel tab (scoped to #tab-sentinel + its tab button; other tabs untouched) ---------- */
+#tab-btn-sentinel { position: relative; }
+.sentinel-tab-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--red); color: #fff; font-size: 10.5px; font-weight: 800; line-height: 1; vertical-align: 1px; }
+.sentinel-tab-badge[hidden] { display: none; }
+nav.tabs button.active .sentinel-tab-badge { background: #fff8f6; color: var(--red-ink); }
+@media (max-width: 560px) { nav.tabs { grid-template-columns: repeat(3, 1fr); } }
+#tab-sentinel .sn-note { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 14px; padding: 11px 14px; border-radius: 14px; font-size: 13px; line-height: 1.5; color: var(--text); background: linear-gradient(135deg, rgba(232,178,61,0.20), rgba(255,255,255,0.5)); border: 1px solid rgba(232,178,61,0.45); -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); box-shadow: inset 0 1px 0 rgba(255,255,255,0.8); }
+#tab-sentinel .sn-note strong { color: var(--gold-ink); }
+#tab-sentinel .sn-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 0 14px; align-items: start; }
+#tab-sentinel .sn-scroll { overflow-x: auto; margin: 0 -16px -14px; }
+#tab-sentinel .sn-scroll table { min-width: 860px; }
+@media (max-width: 760px) { #tab-sentinel .sn-scroll { margin: 0; } #tab-sentinel .sn-scroll table { min-width: 0; } }
+@media (max-width: 980px) { #tab-sentinel .sn-grid { grid-template-columns: 1fr; } }
+#tab-sentinel .sn-card { padding: 14px 16px; margin-bottom: 14px; min-width: 0; }
+#tab-sentinel .sn-card-head { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+#tab-sentinel .sn-card-head h3 { margin: 0; font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text); }
+#tab-sentinel .sn-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+#tab-sentinel .sn-add input[type="text"] { flex: 1 1 260px; width: auto; min-width: 0; padding: 8px 14px; border-radius: 999px; font-size: 13px; }
+#tab-sentinel .sn-liked { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 10px; font-size: 12px; }
+#tab-sentinel .sn-liked .action-pill[disabled] { opacity: 0.5; cursor: default; }
+#tab-sentinel .sn-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+#tab-sentinel .sn-toggle { display: inline-flex; gap: 6px; align-items: center; font-weight: 700; font-size: 12.5px; cursor: pointer; }
+#tab-sentinel .sn-toggle input { accent-color: var(--red); width: 16px; height: 16px; margin: 0; }
+#tab-sentinel select.sn-select { background: rgba(255,255,255,0.5); -webkit-backdrop-filter: blur(12px) saturate(1.6); backdrop-filter: blur(12px) saturate(1.6); border: 1px solid rgba(255,255,255,0.6); color: var(--text); padding: 7px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
+/* design invariant: no blue focus/press outline - press = neutral inset shadow, keyboard focus = grey ring */
+#tab-sentinel select:focus, #tab-sentinel input[type="checkbox"]:focus { outline: none; }
+#tab-sentinel select:focus-visible, #tab-sentinel input[type="checkbox"]:focus-visible { outline: 2px solid rgba(107, 114, 128, 0.65); outline-offset: 2px; }
+#tab-sentinel select:active { box-shadow: inset 0 2px 6px rgba(31, 41, 55, 0.18); }
+#tab-sentinel .sn-table td { vertical-align: top; }
+#tab-sentinel .sn-table .sn-val { font-weight: 700; font-variant-numeric: tabular-nums; }
+#tab-sentinel .sn-src { display: block; margin-top: 2px; font-size: 10.5px; color: var(--muted); overflow-wrap: anywhere; }
+#tab-sentinel .sn-src.sn-na { color: var(--gold-ink); }
+#tab-sentinel .sn-row-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+#tab-sentinel .sn-err { color: var(--avoid); font-size: 11.5px; font-weight: 600; margin-top: 3px; }
+#tab-sentinel .sn-alerts { display: flex; flex-direction: column; gap: 10px; max-height: 760px; overflow: auto; }
+#tab-sentinel .sn-alert { padding: 11px 13px; border-radius: 14px; background: rgba(255,255,255,0.6); border: 1px solid rgba(255,255,255,0.85); box-shadow: inset 3px 0 0 var(--muted), 0 6px 18px rgba(20,16,8,0.06); font-size: 12.5px; line-height: 1.5; }
+#tab-sentinel .sn-alert.sev-warning { box-shadow: inset 3px 0 0 var(--gold), 0 6px 18px rgba(20,16,8,0.06); }
+#tab-sentinel .sn-alert.sev-critical { box-shadow: inset 3px 0 0 var(--red), 0 6px 18px rgba(20,16,8,0.06); background: linear-gradient(135deg, rgba(254,226,226,0.55), rgba(255,255,255,0.6)); }
+#tab-sentinel .sn-alert.unread { border-color: rgba(232,70,63,0.45); }
+#tab-sentinel .sn-alert-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 4px; }
+#tab-sentinel .sn-sev { font-weight: 800; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 8px; border-radius: 999px; background: var(--panel-2); color: var(--muted); }
+#tab-sentinel .sn-sev.sev-warning { background: var(--gold-dim); color: var(--gold-ink); }
+#tab-sentinel .sn-sev.sev-critical { background: var(--avoid-dim); color: var(--avoid); }
+#tab-sentinel .sn-text { white-space: pre-line; margin: 4px 0 6px; overflow-wrap: anywhere; }
+#tab-sentinel .sn-evidence { margin: 4px 0 0; padding-left: 16px; font-size: 11.5px; }
+#tab-sentinel .sn-evidence li { margin: 1px 0; overflow-wrap: anywhere; }
+#tab-sentinel .sn-evidence .sn-ep { color: var(--muted); }
+#tab-sentinel .sn-rules td, #tab-sentinel .sn-rules th { font-size: 12px; padding: 8px 10px; }
+#tab-sentinel .sn-delivery { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+#tab-sentinel .sn-delivery input[type="text"] { flex: 1 1 280px; width: auto; min-width: 0; padding: 8px 14px; border-radius: 999px; font-size: 12.5px; }
+#tab-sentinel .sn-empty { color: var(--muted); text-align: center; padding: 22px 10px; font-size: 13px; line-height: 1.6; }
 </style>
 </head>
 <body>
@@ -1146,6 +1214,7 @@ body.no-scroll { overflow: hidden; }
 <button id="tab-btn-trends" onclick="showTab('trends')">Trends</button>
 <button id="tab-btn-share" onclick="showTab('share')">Share</button>
 <button id="tab-btn-summary" onclick="showTab('summary')">Summary</button>
+<button id="tab-btn-sentinel" onclick="showTab('sentinel')">Sentinel<span class="sentinel-tab-badge" id="sentinel-tab-badge" hidden>0</span></button>
 </nav>
 </div>
 <main>
@@ -1326,6 +1395,53 @@ body.no-scroll { overflow: hidden; }
 </div>
 <p class="muted" id="summary-notes" style="white-space:pre-line;"></p>
 </section>
+<section id="tab-sentinel" class="tab-content">
+<div class="toolbar">
+<span class="label" style="font-size:15px;color:var(--text);text-transform:none;letter-spacing:0;">Sentinel</span>
+<button class="ai-run-btn" type="button" id="sentinel-checkall-btn" onclick="sentinelCheckAll(false)">Check all now</button>
+<div class="sn-controls">
+<label class="sn-toggle"><input type="checkbox" id="sentinel-auto" onchange="sentinelSetAuto(this.checked)"> Auto-check</label>
+<select class="sn-select" id="sentinel-interval" aria-label="Auto-check interval" onchange="sentinelSetInterval(this.value)"><option value="5">every 5 min</option><option value="15" selected>every 15 min</option><option value="30">every 30 min</option></select>
+</div>
+<span class="muted" id="sentinel-status" aria-live="polite">Watch tokens and get evidence-based alerts.</span>
+</div>
+<div class="sn-note" role="note"><span aria-hidden="true">&#9201;</span><span><strong>Sentinel v1 monitors while this page is open.</strong> Checks run in this browser tab only &mdash; closing the tab or letting the device sleep stops them. There is no 24/7 background monitoring. Every figure is labelled with the CoinGecko endpoint (or Solana RPC read) it came from; SAMPLE data is always marked SAMPLE.</span></div>
+<div class="table-wrap sn-card">
+<div class="sn-card-head"><h3>Watchlist</h3><span class="muted" id="sentinel-watch-count"></span></div>
+<div class="sn-add">
+<input type="text" id="sentinel-address" placeholder="Solana token address to watch" aria-label="Solana token address to watch" onkeydown="if (event.key === 'Enter') sentinelAddAddress()">
+<button class="ai-run-btn" type="button" id="sentinel-add-btn" onclick="sentinelAddAddress()">Watch</button>
+</div>
+<div class="sn-liked" id="sentinel-liked"></div>
+<div class="sn-scroll">
+<table class="sn-table">
+<thead><tr><th>Token</th><th>Price</th><th>Main-pool liquidity</th><th>Top-10 share</th><th>Holders</th><th>Authorities</th><th>Recent trades</th><th>Last check</th><th></th></tr></thead>
+<tbody id="sentinel-watch-body"><tr class="empty-row"><td colspan="9" class="sn-empty">No tokens watched yet. Paste a token address above or add one of your liked coins.</td></tr></tbody>
+</table>
+</div>
+</div>
+<div class="sn-grid">
+<div class="table-wrap sn-card">
+<div class="sn-card-head"><h3>Alerts</h3><span class="sn-row-actions"><button class="action-pill" type="button" onclick="sentinelClearAlerts()">Clear alerts</button></span></div>
+<div class="sn-alerts" id="sentinel-alerts"><div class="sn-empty">No alerts yet. Alerts appear here when a check crosses a rule threshold.</div></div>
+</div>
+<div class="table-wrap sn-card">
+<div class="sn-card-head"><h3>Delivery</h3></div>
+<div class="sn-delivery"><button class="action-pill" type="button" id="sentinel-notify-btn" onclick="sentinelEnableNotifications()">Enable notifications</button><span class="muted" id="sentinel-notify-status"></span></div>
+<p class="muted" style="margin:4px 0 10px;font-size:12px;">Browser notifications fire for warning and critical alerts while this page is open.</p>
+<div class="sn-delivery">
+<input type="text" id="sentinel-webhook" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Optional Discord webhook URL (https://discord.com/api/webhooks/...)" aria-label="Discord webhook URL">
+<button class="action-pill" type="button" onclick="sentinelSaveWebhook()">Save</button>
+<button class="action-pill" type="button" onclick="sentinelTestWebhook()">Send test</button>
+</div>
+<p class="muted" id="sentinel-webhook-status" style="margin:4px 0 0;font-size:12px;">Leave empty to disable. Stored only in this browser; warning and critical alerts are posted only to this URL.</p>
+</div>
+</div>
+<div class="table-wrap sn-card">
+<div class="sn-card-head"><h3>Alert rules</h3><span class="muted">Thresholds are fixed in v1 and evaluated by the server.</span></div>
+<div id="sentinel-rules"><p class="muted">Loading rules…</p></div>
+</div>
+</section>
 <section id="tab-detail" class="tab-content">
 <div class="detail-header reveal">
 <button class="detail-back-btn" type="button" onclick="backFromDetail()">&larr; Back</button>
@@ -1438,6 +1554,7 @@ document.getElementById('tab-' + name).classList.add('active');
 document.getElementById('tab-btn-' + name).classList.add('active');
 if (name === 'share' && typeof initShare === 'function') initShare();
 if (name === 'summary' && typeof initSummary === 'function') initSummary();
+if (name === 'sentinel' && typeof initSentinel === 'function') initSentinel();
 }
 function setSampleBanner(isSample) {
 document.getElementById('sample-banner').style.display = isSample ? 'block' : 'none';
@@ -2465,7 +2582,7 @@ const dot = document.createElement('span');
 dot.className = 'trends-legend-dot';
 dot.style.background = color;
 item.appendChild(dot);
-item.appendChild(document.createTextNode((s.name || s.address) + ' (' + (s.mode === 'sample' ? 'SAMPLE' : 'live') + ')'));
+item.appendChild(document.createTextNode((s.name || s.address) + ' (' + (s.mode === 'sample' ? 'SAMPLE' : (s.mode === 'unavailable' ? 'unavailable' : 'live')) + ')'));
 wrap.appendChild(item);
 });
 }
@@ -2673,9 +2790,9 @@ return;
 }
 body.innerHTML = series.map(s => {
 const pctText = (s.pct_change === null || s.pct_change === undefined)
-? (s.insufficient_history ? 'n/a — insufficient history' : 'n/a')
+? (s.mode === 'unavailable' ? 'unavailable' : (s.insufficient_history ? 'n/a — insufficient history' : 'n/a'))
 : (s.pct_change >= 0 ? '+' : '') + s.pct_change.toFixed(2) + '%';
-const sourceBadge = s.mode === 'sample' ? 'SAMPLE' : 'live';
+const sourceBadge = s.mode === 'sample' ? 'SAMPLE' : (s.mode === 'unavailable' ? 'unavailable' : 'live');
 return '<tr>' +
 '<td data-label="Pool"><strong>' + escHtml(s.name || s.address) + '</strong></td>' +
 '<td data-label="Start">' + fmtUsd(s.start) + '</td>' +
@@ -2698,7 +2815,7 @@ const liquidityByAddress = {};
 scoutData.forEach(p => { liquidityByAddress[p.address] = p.liquidity_usd; });
 const metricLabel = metric === 'price' ? 'price' : 'volume per interval';
 const withHistory = series.filter(s => !s.insufficient_history && s.pct_change !== null && s.pct_change !== undefined);
-const noHistory = series.filter(s => s.insufficient_history);
+const noHistory = series.filter(s => s.insufficient_history && s.mode !== 'unavailable');
 const observations = [];
 withHistory.forEach(s => {
 const liquidity = liquidityByAddress[s.address];
@@ -2731,10 +2848,14 @@ const names = noHistory.map(s => s.name || s.address).join(', ');
 observations.push(names + ' ' + (noHistory.length === 1 ? 'has' : 'have') + ' too little OHLCV history to compare — brand-new pools often have only a few candles, if any.');
 }
 const sampleCount = series.filter(s => s.mode === 'sample').length;
+const unavailCount = series.filter(s => s.mode === 'unavailable').length;
 if (sampleCount === series.length) {
 observations.push('Every series shown here is SAMPLE data — add a live CoinGecko key to see real market history.');
 } else if (sampleCount > 0) {
-observations.push(sampleCount + ' of ' + series.length + ' series fell back to SAMPLE data (live OHLCV unavailable for those pools).');
+observations.push(sampleCount + ' of ' + series.length + ' series used built-in SAMPLE data.');
+}
+if (unavailCount > 0) {
+observations.push(unavailCount + ' of ' + series.length + ' series could not be loaded (live OHLCV unavailable upstream).');
 }
 if (observations.length === 0) {
 observations.push('No strong signals in ' + metricLabel + ' across the selected pools over ' + trendsSelectedRange + '.');
@@ -3175,7 +3296,7 @@ function agentNotes(pool, rs) {
     obs = 'Score ' + rs.score + ' (' + rs.verdict + '). No deductions under the currently selected criteria.';
     interp = 'No strong risk signals appear in the available market data for this pool.';
   }
-  const limits = 'This is a single-point-in-time snapshot of public market data. PoolScout does not check holder concentration, mint or freeze authority, or contract code, so a high score cannot rule out those risks.';
+  const limits = 'This Scout score is a single-point-in-time snapshot of public market data (liquidity, pool age, volume and buy/sell activity). Run the Research Agent below for holder concentration and mint/freeze authority checks; PoolScout does not audit contract code.';
   return '<div class="agent-notes"><div class="agent-notes-title">Agent notes</div>' +
     '<div><strong>Observation:</strong> ' + obs + '</div>' +
     '<div><strong>Interpretation:</strong> ' + interp + '</div>' +
@@ -3247,10 +3368,23 @@ function renderAgentReport(d) {
     const m = l.match(/^(Observation|Interpretation|Risks|Limits):(.*)$/);
     return m ? '<p><strong>' + m[1] + ':</strong> ' + escHtml(m[2].trim()) + '</p>' : '<p>' + escHtml(l) + '</p>';
   }).join('');
+  const explSrc = (d.explanation || {}).source;
+  let explLabel;
+  if (explSrc === 'gemini') {
+    explLabel = 'AI-generated by Google Gemini from the data above';
+  } else if (d.agent_mode === 'pipeline-partial') {
+    explLabel = 'Rule-based summary (partial report — time budget reached)';
+  } else {
+    const explStep = (d.steps || []).find(st => String(st.tool || '').indexOf('generate_explanation') === 0);
+    const explDetail = String((explStep && explStep.detail) || '');
+    explLabel = (!explDetail || explDetail.indexOf('GEMINI_API_KEY not set') !== -1)
+      ? 'Rule-based summary (Gemini not configured)'
+      : 'Rule-based summary (Gemini failed)';
+  }
   return '<div class="agent-steps">' + stepChips + '</div>' +
     '<div class="agent-meta muted">' + stampHtml(d.generated_at) + ' · Mode: ' + escHtml(d.mode) + ' · Data confidence: <strong>' + escHtml(conf.level || 'n/a') + '</strong> (' + (conf.present ?? 0) + '/' + (conf.total ?? 5) + ' core fields present)' + (d.price_change_24h_pct != null ? ' · Main pool 24h price change: ' + escHtml(d.price_change_24h_pct) + '%' : '') + (d.agent_mode === 'function-calling' ? ' · Planning: Gemini function calling (model-chosen tools)' : '') + '</div>' +
     '<div class="signals-grid">' + sigCol('Risk signals', (d.signals || {}).risk, 'sig-risk') + sigCol('Positive signals', (d.signals || {}).positive, 'sig-pos') + sigCol('Unknowns', (d.signals || {}).unknowns, 'sig-unk') + '</div>' +
-    '<div class="agent-expl"><div class="agent-expl-head">Research summary · ' + ((d.explanation || {}).source === 'gemini' ? 'AI-generated by Google Gemini from the data above' : 'Rule-based summary (Gemini not configured)') + '</div>' + expl + '</div>';
+    '<div class="agent-expl"><div class="agent-expl-head">Research summary · ' + explLabel + '</div>' + expl + '</div>';
 }
 function renderDetailScoutRisk(tokenAddress) {
   const card = document.getElementById('detail-scout-risk-card');
@@ -3952,6 +4086,463 @@ else if (aiPanelOpen) closeAIPanel();
 });
 }
 initV3();
+// ---------------------------------------------------------------------------
+// v4 Sentinel tab - watchlist monitoring WHILE THIS PAGE IS OPEN (setInterval
+// in this tab only; no background/24-7 claim). The server reads the data
+// (GET /api/sentinel/check), diffs snapshots with one pure rule function
+// (POST /api/sentinel/diff) and writes the briefing (POST /api/sentinel/explain,
+// Gemini or a labelled rule-based fallback). The browser stores the watchlist
+// with each entry's baseline + last snapshot, the alerts feed (max 50) and
+// the delivery settings in localStorage. Nothing is sent anywhere except this
+// server and, if the user sets one, their own Discord webhook.
+// ---------------------------------------------------------------------------
+const LS_SENTINEL_WATCH_KEY = 'poolscout_sentinel_watchlist';
+const LS_SENTINEL_ALERTS_KEY = 'poolscout_sentinel_alerts';
+const LS_SENTINEL_SETTINGS_KEY = 'poolscout_sentinel_settings';
+const SENTINEL_MAX_ALERTS = 50;
+const SENTINEL_MAX_WATCH = 20;
+const SENTINEL_INTERVALS = [5, 15, 30];
+const SENTINEL_ADDR_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;  // same alphabet/length as the server's _BASE58_RE
+const SENTINEL_DISCORD_RE = /^https:[/][/](discord[.]com|discordapp[.]com|ptb[.]discord[.]com|canary[.]discord[.]com)[/]api[/]webhooks[/][0-9]+[/][A-Za-z0-9_-]+$/;
+let sentinelWatch = [];
+let sentinelAlerts = [];
+let sentinelSettings = { auto: false, interval: 15, webhook: '' };
+let sentinelRules = null;
+let sentinelTimer = null;
+let sentinelNextAt = null;
+let sentinelBooted = false;
+let sentinelAllRunning = false;
+const sentinelBusy = new Set();
+
+function sentinelLoad() {
+  try { const a = JSON.parse(localStorage.getItem(LS_SENTINEL_WATCH_KEY) || '[]'); sentinelWatch = Array.isArray(a) ? a.filter(e => e && typeof e.token_address === 'string') : []; } catch (e) { sentinelWatch = []; }
+  try { const a = JSON.parse(localStorage.getItem(LS_SENTINEL_ALERTS_KEY) || '[]'); sentinelAlerts = Array.isArray(a) ? a.slice(0, SENTINEL_MAX_ALERTS) : []; } catch (e) { sentinelAlerts = []; }
+  try {
+    const s = JSON.parse(localStorage.getItem(LS_SENTINEL_SETTINGS_KEY) || '{}') || {};
+    sentinelSettings = {
+      auto: !!s.auto,
+      interval: SENTINEL_INTERVALS.indexOf(Number(s.interval)) >= 0 ? Number(s.interval) : 15,
+      webhook: (typeof s.webhook === 'string' && SENTINEL_DISCORD_RE.test(s.webhook)) ? s.webhook : ''
+    };
+  } catch (e) { sentinelSettings = { auto: false, interval: 15, webhook: '' }; }
+}
+function sentinelSaveWatch() {
+  for (let i = 0; i < 3; i++) {
+    try { localStorage.setItem(LS_SENTINEL_WATCH_KEY, JSON.stringify(sentinelWatch)); return; } catch (e) {
+      // quota: drop the bulky per-event lists from stored snapshots, then retry
+      sentinelWatch.forEach(w => ['baseline', 'last'].forEach(k => { const s = w[k] && w[k].sections; if (s && s.liquidity_events && s.liquidity_events.events) s.liquidity_events.events = s.liquidity_events.events.slice(0, i === 0 ? 3 : 0); }));
+    }
+  }
+}
+function sentinelSaveAlerts() {
+  while (sentinelAlerts.length > SENTINEL_MAX_ALERTS) sentinelAlerts.pop();
+  for (;;) { try { localStorage.setItem(LS_SENTINEL_ALERTS_KEY, JSON.stringify(sentinelAlerts)); break; } catch (e) { if (sentinelAlerts.length <= 1) break; sentinelAlerts.pop(); } }
+}
+function sentinelSaveSettings() { try { localStorage.setItem(LS_SENTINEL_SETTINGS_KEY, JSON.stringify(sentinelSettings)); } catch (e) {} }
+function sentinelEntry(addr) { return sentinelWatch.find(w => w.token_address === addr) || null; }
+function sentinelShort(a) { a = String(a || ''); return a.length > 12 ? a.slice(0, 4) + '…' + a.slice(-4) : a; }
+function sentinelStatus(msg) { const el = document.getElementById('sentinel-status'); if (el) el.textContent = msg; }
+function sentinelIsActive() { const el = document.getElementById('tab-sentinel'); return !!(el && el.classList.contains('active')); }
+
+// ---------- badge ----------
+function sentinelUnread() { return sentinelAlerts.filter(a => !a.read).length; }
+function sentinelUpdateBadge() {
+  const b = document.getElementById('sentinel-tab-badge');
+  if (!b) return;
+  const n = sentinelUnread();
+  b.textContent = n > 99 ? '99+' : String(n);
+  b.hidden = n === 0;
+  const btn = document.getElementById('tab-btn-sentinel');
+  if (btn) btn.setAttribute('aria-label', n ? 'Sentinel, ' + n + ' unread alert' + (n === 1 ? '' : 's') : 'Sentinel');
+}
+function sentinelMarkAllRead() {
+  let changed = false;
+  sentinelAlerts.forEach(a => { if (!a.read) { a.read = true; changed = true; } });
+  if (changed) sentinelSaveAlerts();
+  sentinelUpdateBadge();
+}
+
+// ---------- boot / tab open ----------
+function initSentinelBoot() {
+  if (sentinelBooted) return;
+  sentinelBooted = true;
+  sentinelLoad();
+  sentinelUpdateBadge();
+  sentinelApplyTimer();
+}
+function initSentinel() {
+  initSentinelBoot();
+  if (typeof loadPersisted === 'function') loadPersisted();
+  const auto = document.getElementById('sentinel-auto');
+  const sel = document.getElementById('sentinel-interval');
+  const hook = document.getElementById('sentinel-webhook');
+  if (auto) auto.checked = !!sentinelSettings.auto;
+  if (sel) sel.value = String(sentinelSettings.interval);
+  if (hook && document.activeElement !== hook) hook.value = sentinelSettings.webhook || '';
+  renderSentinel();
+  sentinelMarkAllRead();
+  sentinelRenderNotifyState();
+  if (!sentinelRules) sentinelLoadRules();
+}
+async function sentinelLoadRules() {
+  const el = document.getElementById('sentinel-rules');
+  try {
+    const r = await fetch('/api/sentinel/rules');
+    const d = await r.json();
+    if (!r.ok || !Array.isArray(d.rules)) throw new Error(d.error || ('HTTP ' + r.status));
+    sentinelRules = d;
+    el.innerHTML = '<table class="sn-rules"><thead><tr><th>Rule</th><th>Fires when</th><th>Compared with</th><th>Severity</th><th>Data</th></tr></thead><tbody>' +
+      d.rules.map(x => '<tr><td data-label="Rule"><strong>' + escHtml(x.title) + '</strong></td><td data-label="Fires when">' + escHtml(x.threshold) + '</td><td data-label="Compared with">' + escHtml(x.compares) + '</td><td data-label="Severity"><span class="sn-sev sev-' + escHtml(x.severity) + '">' + escHtml(x.severity) + '</span></td><td data-label="Data"><span class="sn-src">' + escHtml((x.endpoints || []).join(', ')) + '</span></td></tr>').join('') +
+      '</tbody></table><p class="muted" style="font-size:11.5px;margin:8px 0 0;">A rule is skipped (never guessed) when its data is unavailable on either check. Alerts describe observed changes in public onchain data; they are not accusations and not investment advice.</p>';
+  } catch (e) {
+    el.innerHTML = '<p class="sn-err">Rules could not be loaded: ' + escHtml(e.message || e) + '</p>';
+  }
+}
+
+// ---------- watchlist ----------
+function sentinelLikedCandidates() {
+  if (typeof loadPersisted === 'function') loadPersisted();
+  const pools = (typeof pickerPools === 'function' ? pickerPools() : []).concat(typeof importedPools !== 'undefined' ? importedPools : []);
+  return Array.from(typeof likedKeys !== 'undefined' ? likedKeys : []).map(key => {
+    const pool = pools.find(p => coinKey(p) === key) || null;
+    const token = pool ? (pool.token_address || null) : key;  // an unresolved like key is validated by the import lookup
+    return { key: key, token: token, label: pool ? (pool.token_symbol || pool.name || sentinelShort(key)) : 'Liked ' + sentinelShort(key) };
+  });
+}
+function renderSentinelLiked() {
+  const el = document.getElementById('sentinel-liked');
+  if (!el) return;
+  const items = sentinelLikedCandidates();
+  if (!items.length) { el.innerHTML = '<span class="muted">Like coins on the Scout tab to add them here in one click.</span>'; return; }
+  el.innerHTML = '<span class="muted">From your likes:</span>' + items.map(it => {
+    if (!it.token) return '<button class="action-pill" type="button" disabled title="No token address is known for this pool">' + escHtml(it.label) + '</button>';
+    if (sentinelEntry(it.token)) return '<button class="action-pill" type="button" disabled title="Already watched">&#10003; ' + escHtml(it.label) + '</button>';
+    return '<button class="action-pill" type="button" onclick="sentinelAddToken(' + "'" + addrParam(it.token) + "'" + ')">+ ' + escHtml(it.label) + '</button>';
+  }).join('');
+}
+async function sentinelAddAddress() {
+  const input = document.getElementById('sentinel-address');
+  const addr = (input.value || '').trim();
+  if (!addr) { sentinelStatus('Paste a token address first.'); input.focus(); return; }
+  if (!SENTINEL_ADDR_RE.test(addr)) { sentinelStatus('Not a valid Solana address.'); showToast('Not a valid Solana address.', 'err'); return; }
+  const ok = await sentinelAddToken(addr);
+  if (ok) input.value = '';
+}
+async function sentinelAddToken(addr) {
+  initSentinelBoot();
+  if (sentinelEntry(addr)) { showToast('Already on your Sentinel watchlist.', 'err'); return false; }
+  if (sentinelWatch.length >= SENTINEL_MAX_WATCH) { showToast('Sentinel watches up to ' + SENTINEL_MAX_WATCH + ' tokens.', 'err'); return false; }
+  const btn = document.getElementById('sentinel-add-btn');
+  if (btn) btn.disabled = true;
+  sentinelStatus('Looking up ' + sentinelShort(addr) + '…');
+  try {
+    // existing import lookup = existing server-side address validation + main-pool resolution
+    const res = await fetch('/api/token/' + encodeURIComponent(addr));
+    const data = await res.json();
+    if (!res.ok || data.error || !data.pool) throw new Error((data && data.error) || 'Lookup failed');
+    const p = data.pool;
+    sentinelWatch.push({
+      token_address: addr, name: p.token_name || p.name || sentinelShort(addr), symbol: p.token_symbol || null,
+      pool_name: p.name || null, added_at: new Date().toISOString(), baseline: null, last: null, last_error: null
+    });
+    sentinelSaveWatch();
+    renderSentinel();
+    showToast('Watching ' + (p.token_symbol || p.name) + (data.mode === 'sample' ? ' (SAMPLE data)' : '') + ' — recording baseline…', 'ok');
+    await sentinelCheckOne(addr);
+    sentinelApplyTimer();
+    return true;
+  } catch (e) {
+    sentinelStatus('Could not add that address: ' + (e.message || e));
+    showToast('Could not add that address: ' + (e.message || e), 'err');
+    return false;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+function sentinelRemove(addr) {
+  sentinelWatch = sentinelWatch.filter(w => w.token_address !== addr);
+  sentinelSaveWatch();
+  sentinelApplyTimer();
+  renderSentinel();
+}
+function sentinelRebaseline(addr) {
+  const w = sentinelEntry(addr);
+  if (!w || !w.last) return;
+  w.baseline = w.last;
+  sentinelSaveWatch();
+  renderSentinel();
+  showToast('Baseline reset to the last check for ' + (w.symbol || w.name) + '.', 'ok');
+}
+
+// ---------- checks ----------
+function sentinelCompact(snap) {
+  const s = JSON.parse(JSON.stringify(snap));
+  delete s.cached;
+  if (s.sections && s.sections.liquidity_events && Array.isArray(s.sections.liquidity_events.events)) s.sections.liquidity_events.events = s.sections.liquidity_events.events.slice(0, 10);
+  return s;
+}
+async function sentinelCheckOne(addr) {
+  const w = sentinelEntry(addr);
+  if (!w || sentinelBusy.has(addr)) return;
+  sentinelBusy.add(addr);
+  renderSentinelWatch();
+  try {
+    const r = await fetch('/api/sentinel/check?address=' + encodeURIComponent(addr));
+    const snap = await r.json();
+    if (!r.ok || snap.error) throw new Error(snap.error || ('HTTP ' + r.status));
+    if (snap.mode === 'unavailable') { w.last_error = 'No source returned data for this token on this check.'; return; }
+    const current = sentinelCompact(snap);
+    if (!w.baseline) {
+      w.baseline = current; w.last = current; w.last_error = null;
+      sentinelStatus('Baseline recorded for ' + (w.symbol || w.name) + ' at ' + fmtStamp(current.checked_at) + '.');
+      return;
+    }
+    const dr = await fetch('/api/sentinel/diff', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ baseline: w.baseline, last: w.last, current: current }) });
+    const diff = await dr.json();
+    if (!dr.ok || diff.error) throw new Error(diff.error || ('HTTP ' + dr.status));
+    w.last = current; w.last_error = null; w.last_skipped = (diff.skipped || []).length;
+    if ((diff.events || []).length) await sentinelRaise(w, current, diff);
+    else sentinelStatus('Checked ' + (w.symbol || w.name) + ' at ' + fmtStamp(current.checked_at) + ' — no rule crossed.');
+  } catch (e) {
+    w.last_error = 'Check failed: ' + (e.message || e);
+  } finally {
+    sentinelBusy.delete(addr);
+    sentinelSaveWatch();
+    renderSentinel();
+  }
+}
+async function sentinelCheckAll(fromTimer) {
+  if (sentinelAllRunning) return;
+  if (!sentinelWatch.length) { if (!fromTimer) sentinelStatus('Add a token to the watchlist first.'); return; }
+  sentinelAllRunning = true;
+  const btn = document.getElementById('sentinel-checkall-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const addrs = sentinelWatch.map(w => w.token_address);
+    for (let i = 0; i < addrs.length; i++) {
+      sentinelStatus('Checking ' + (i + 1) + ' of ' + addrs.length + '…');
+      await sentinelCheckOne(addrs[i]);  // one at a time: stays inside the CoinGecko rate budget
+    }
+    sentinelStatus('Checked ' + addrs.length + ' token' + (addrs.length === 1 ? '' : 's') + ' at ' + fmtStamp() + '.' + sentinelAutoText());
+  } finally {
+    sentinelAllRunning = false;
+    if (btn) btn.disabled = false;
+    if (fromTimer) sentinelNextAt = Date.now() + sentinelSettings.interval * 60000;
+  }
+}
+function sentinelAutoText() {
+  if (!sentinelSettings.auto || !sentinelTimer) return '';
+  return ' Auto-check every ' + sentinelSettings.interval + ' min while this page is open' + (sentinelNextAt ? ' (next ≈ ' + fmtStamp(new Date(sentinelNextAt).toISOString()).slice(0, 5) + ')' : '') + '.';
+}
+function sentinelApplyTimer() {
+  if (sentinelTimer) { clearInterval(sentinelTimer); sentinelTimer = null; sentinelNextAt = null; }
+  if (sentinelSettings.auto && sentinelWatch.length) {
+    const ms = sentinelSettings.interval * 60000;
+    sentinelTimer = setInterval(() => { sentinelCheckAll(true); }, ms);
+    sentinelNextAt = Date.now() + ms;
+  }
+}
+function sentinelSetAuto(on) {
+  sentinelSettings.auto = !!on;
+  sentinelSaveSettings();
+  sentinelApplyTimer();
+  sentinelStatus(on ? (sentinelWatch.length ? 'Auto-check on.' + sentinelAutoText() : 'Auto-check on — add a token to start.') : 'Auto-check off.');
+}
+function sentinelSetInterval(v) {
+  const n = Number(v);
+  if (SENTINEL_INTERVALS.indexOf(n) < 0) return;
+  sentinelSettings.interval = n;
+  sentinelSaveSettings();
+  sentinelApplyTimer();
+  if (sentinelSettings.auto) sentinelStatus('Auto-check interval set.' + sentinelAutoText());
+}
+
+// ---------- alerts ----------
+function sentinelLocalRules(events, why) {
+  // shown only if the briefing request itself failed - same labelled rule-based list the server would return
+  return 'Rule-based alert (' + why + '): ' + events.length + ' event(s) fired.' + NL + events.map(ev => '- ' + String(ev.severity).toUpperCase() + ' · ' + ev.title + ': ' + ev.message).join(NL);
+}
+async function sentinelRaise(w, current, diff) {
+  let b = null, why = '';
+  try {
+    const r = await fetch('/api/sentinel/explain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: { address: w.token_address, name: w.name, symbol: w.symbol }, mode: current.mode, events: diff.events }) });
+    b = await r.json();
+    if (!r.ok || b.error) { why = 'briefing request failed: ' + (b.error || ('HTTP ' + r.status)); b = null; }
+  } catch (e) { why = 'briefing request failed'; b = null; }
+  const alert = {
+    id: 'sn-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    created_at: new Date().toISOString(), checked_at: current.checked_at,
+    token_address: w.token_address, name: w.name, symbol: w.symbol, mode: current.mode,
+    severity: (b && b.severity) || diff.severity || 'info',
+    text: b ? b.text : sentinelLocalRules(diff.events, why),
+    text_source: b ? b.source : 'rules', model: b ? b.model : null, note: b ? b.note : why,
+    events: diff.events, read: sentinelIsActive() && document.visibilityState === 'visible'
+  };
+  sentinelAlerts.unshift(alert);
+  sentinelSaveAlerts();
+  sentinelUpdateBadge();
+  sentinelStatus(alert.severity.toUpperCase() + ' alert for ' + (w.symbol || w.name) + ' at ' + fmtStamp(alert.created_at) + '.');
+  showToast('Sentinel ' + alert.severity + ': ' + (w.symbol || w.name) + ' — ' + diff.events.map(e => e.title).join(', '), alert.severity === 'info' ? 'ok' : 'err');
+  if (alert.severity === 'warning' || alert.severity === 'critical') {
+    sentinelNotify(alert);
+    sentinelDiscord(alert);
+  }
+}
+function sentinelClearAlerts() {
+  sentinelAlerts = [];
+  sentinelSaveAlerts();
+  sentinelUpdateBadge();
+  renderSentinelAlerts();
+}
+
+// ---------- delivery: browser notifications + optional Discord webhook ----------
+function sentinelRenderNotifyState() {
+  const el = document.getElementById('sentinel-notify-status');
+  const btn = document.getElementById('sentinel-notify-btn');
+  if (!el) return;
+  if (!('Notification' in window)) { el.textContent = 'This browser does not support notifications.'; if (btn) btn.disabled = true; return; }
+  const p = Notification.permission;
+  el.textContent = p === 'granted' ? 'Notifications enabled.' : (p === 'denied' ? 'Notifications are blocked in this browser’s site settings.' : 'Notifications off.');
+  if (btn) btn.disabled = p === 'granted' || p === 'denied';
+}
+async function sentinelEnableNotifications() {
+  if (!('Notification' in window)) { sentinelRenderNotifyState(); return; }
+  try { await Notification.requestPermission(); } catch (e) {}
+  sentinelRenderNotifyState();
+}
+function sentinelNotify(alert) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const n = new Notification('PoolScout Sentinel · ' + alert.severity.toUpperCase() + ' · ' + (alert.symbol || alert.name) + (alert.mode === 'sample' ? ' (SAMPLE)' : ''), { body: String(alert.text || '').slice(0, 240), tag: 'poolscout-sentinel-' + alert.token_address });
+    n.onclick = () => { window.focus(); showTab('sentinel'); n.close(); };
+  } catch (e) {}
+}
+function sentinelDiscordContent(alert) {
+  const ev = [];
+  (alert.events || []).forEach(e => (e.evidence || []).slice(0, 3).forEach(x => ev.push('• ' + x.label + ': ' + x.display + ' [' + (x.endpoint || x.source || 'n/a') + ']')));
+  const src = alert.text_source === 'gemini' ? 'Gemini briefing: ' : '';  // rule-based text already starts with its own label
+  const body = '**PoolScout Sentinel — ' + alert.severity.toUpperCase() + '**' + NL +
+    'Token: ' + (alert.symbol || alert.name) + ' (' + alert.token_address + ')' + (alert.mode === 'sample' ? ' · SAMPLE DATA' : '') + NL +
+    src + String(alert.text || '') + NL + 'Evidence:' + NL + ev.slice(0, 6).join(NL) + NL +
+    'Observed changes in public onchain data; not investment advice.';
+  return body.slice(0, 1900);
+}
+async function sentinelPostDiscord(content) {
+  const url = sentinelSettings.webhook;
+  if (!url || !SENTINEL_DISCORD_RE.test(url)) return false;
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'PoolScout Sentinel', content: content, allowed_mentions: { parse: [] } }) });
+    return r.ok;
+  } catch (e) { return false; }
+}
+async function sentinelDiscord(alert) {
+  if (!sentinelSettings.webhook) return;
+  const ok = await sentinelPostDiscord(sentinelDiscordContent(alert));
+  const el = document.getElementById('sentinel-webhook-status');
+  if (el) el.textContent = ok ? 'Last alert posted to Discord at ' + fmtStamp() + '.' : 'Discord webhook post failed at ' + fmtStamp() + ' — check the URL.';
+}
+function sentinelSaveWebhook() {
+  const input = document.getElementById('sentinel-webhook');
+  const el = document.getElementById('sentinel-webhook-status');
+  const v = (input.value || '').trim();
+  if (v && !SENTINEL_DISCORD_RE.test(v)) { el.textContent = 'That is not a Discord webhook URL (https://discord.com/api/webhooks/…). Nothing was saved.'; return; }
+  sentinelSettings.webhook = v;
+  sentinelSaveSettings();
+  el.textContent = v ? 'Saved in this browser. Warning and critical alerts will be posted to this webhook only.' : 'Discord delivery disabled.';
+}
+async function sentinelTestWebhook() {
+  const el = document.getElementById('sentinel-webhook-status');
+  if (!sentinelSettings.webhook) { el.textContent = 'Save a Discord webhook URL first.'; return; }
+  const ok = await sentinelPostDiscord('PoolScout Sentinel test message — this webhook will receive warning and critical alerts while the Sentinel page is open.');
+  el.textContent = ok ? 'Test message delivered.' : 'Test message failed — check the webhook URL.';
+}
+
+// ---------- rendering ----------
+function sentinelCell(sec, valueHtml) {
+  if (!sec) return '<span class="sn-val">n/a</span>';
+  const ep = escHtml(sec.endpoint || '');
+  const title = escHtml(sec.source || '');
+  if (!sec.available) return '<span class="sn-val">n/a</span><span class="sn-src sn-na" title="' + escHtml(sec.reason || '') + '">unavailable · ' + ep + '</span>';
+  const tag = sec.source === 'SAMPLE' ? 'SAMPLE · ' + ep : ep;
+  return '<span class="sn-val">' + valueHtml + '</span><span class="sn-src" title="' + title + '">' + escHtml(tag) + '</span>';
+}
+function sentinelAuthText(sec) {
+  if (!sec || !sec.available) return '';
+  const f = v => v ? 'set (' + escHtml(sentinelShort(v)) + ')' : 'revoked';
+  return 'Mint ' + f(sec.mint_authority) + '<br>Freeze ' + f(sec.freeze_authority);
+}
+function sentinelTradesText(sec) {
+  if (!sec || !sec.available) return '';
+  return escHtml(sec.buy_count + ' buys / ' + sec.sell_count + ' sells') + '<br><span class="muted" style="font-size:11px;">sells ' + (sec.sell_share_pct == null ? 'n/a' : escHtml(Number(sec.sell_share_pct).toFixed(1) + '%')) + ' of ' + escHtml(fmtUsd((sec.buy_volume_usd || 0) + (sec.sell_volume_usd || 0))) + '</span>';
+}
+function renderSentinelWatch() {
+  const body = document.getElementById('sentinel-watch-body');
+  const count = document.getElementById('sentinel-watch-count');
+  if (!body) return;
+  if (count) count.textContent = sentinelWatch.length + ' / ' + SENTINEL_MAX_WATCH;
+  if (!sentinelWatch.length) { body.innerHTML = '<tr class="empty-row"><td colspan="9" class="sn-empty">No tokens watched yet. Paste a token address above or add one of your liked coins.</td></tr>'; return; }
+  body.innerHTML = sentinelWatch.map(w => {
+    const s = (w.last && w.last.sections) || {};
+    const a = addrParam(w.token_address);
+    const busy = sentinelBusy.has(w.token_address);
+    const mode = w.last ? w.last.mode : null;
+    const holders = s.holders && s.holders.available && s.holders.count != null ? Number(s.holders.count).toLocaleString() : 'n/a';
+    return '<tr>' +
+      '<td data-label="Token"><strong>' + escHtml(w.symbol || w.name) + '</strong>' + (mode ? ' <span class="mode-badge ' + (mode === 'sample' ? 'mode-sample' : 'mode-live') + '">' + (mode === 'sample' ? 'SAMPLE' : 'LIVE') + '</span>' : '') +
+        '<span class="sn-src" title="' + escHtml(w.token_address) + '">' + escHtml(sentinelShort(w.token_address)) + (w.last && w.last.main_pool && w.last.main_pool.name ? ' · ' + escHtml(w.last.main_pool.name) : '') + '</span></td>' +
+      '<td data-label="Price">' + (w.last ? sentinelCell(s.price, escHtml(fmtMemoValue('price_usd', s.price && s.price.value_usd))) : '—') + '</td>' +
+      '<td data-label="Main-pool liquidity">' + (w.last ? sentinelCell(s.liquidity, escHtml(fmtUsd(s.liquidity && s.liquidity.value_usd))) : '—') + '</td>' +
+      '<td data-label="Top-10 share">' + (w.last ? sentinelCell(s.top_holders, s.top_holders && s.top_holders.top10_share_pct != null ? escHtml(Number(s.top_holders.top10_share_pct).toFixed(2) + '%') : 'n/a') : '—') + '</td>' +
+      '<td data-label="Holders">' + (w.last ? sentinelCell(s.holders, escHtml(holders)) : '—') + '</td>' +
+      '<td data-label="Authorities">' + (w.last ? sentinelCell(s.authorities, sentinelAuthText(s.authorities)) : '—') + '</td>' +
+      '<td data-label="Recent trades">' + (w.last ? sentinelCell(s.trades, sentinelTradesText(s.trades)) : '—') + '</td>' +
+      '<td data-label="Last check">' + (busy ? '<span class="muted">Checking…</span>' : (w.last ? '<span class="ai-stamp" title="' + escHtml(fmtStampFull(w.last.checked_at)) + '">' + fmtStamp(w.last.checked_at) + '</span>' : '<span class="muted">not yet</span>')) +
+        (w.baseline ? '<span class="sn-src" title="' + escHtml(fmtStampFull(w.baseline.checked_at)) + '">baseline ' + fmtStamp(w.baseline.checked_at) + '</span>' : '') +
+        (w.last_error ? '<div class="sn-err">' + escHtml(w.last_error) + '</div>' : '') + '</td>' +
+      '<td data-label=""><span class="sn-row-actions">' +
+        '<button class="action-pill" type="button" ' + (busy ? 'disabled ' : '') + 'onclick="sentinelCheckOne(' + "'" + a + "'" + ')">Check now</button>' +
+        (w.last ? '<button class="action-pill" type="button" title="Use the last check as the new baseline" onclick="sentinelRebaseline(' + "'" + a + "'" + ')">Re-baseline</button>' : '') +
+        '<button class="action-pill" type="button" onclick="sentinelRemove(' + "'" + a + "'" + ')">Remove</button>' +
+      '</span></td></tr>';
+  }).join('');
+}
+function renderSentinelAlerts() {
+  const el = document.getElementById('sentinel-alerts');
+  if (!el) return;
+  if (!sentinelAlerts.length) { el.innerHTML = '<div class="sn-empty">No alerts yet. Alerts appear here when a check crosses a rule threshold.</div>'; return; }
+  el.innerHTML = sentinelAlerts.map(al => {
+    const sev = ['info', 'warning', 'critical'].indexOf(al.severity) >= 0 ? al.severity : 'info';
+    const src = al.text_source === 'gemini' ? 'Google Gemini' + (al.model ? ' (' + escHtml(al.model) + ')' : '') : 'Rule-based' + (al.note ? ' — ' + escHtml(al.note) : '');
+    const ev = (al.events || []).map(e => '<li><strong>' + escHtml(e.title) + '</strong> <span class="sn-sev sev-' + escHtml(e.severity) + '">' + escHtml(e.severity) + '</span><ul class="sn-evidence">' +
+      (e.evidence || []).map(x => '<li>' + escHtml(x.label) + ': <strong>' + escHtml(x.display) + '</strong> <span class="sn-ep" title="' + escHtml(x.source || '') + '">· ' + escHtml(x.source === 'SAMPLE' ? 'SAMPLE · ' + (x.endpoint || '') : (x.endpoint || x.source || 'n/a')) + '</span></li>').join('') + '</ul></li>').join('');
+    return '<div class="sn-alert sev-' + sev + (al.read ? '' : ' unread') + '">' +
+      '<div class="sn-alert-head"><span class="sn-sev sev-' + sev + '">' + sev + '</span><strong>' + escHtml(al.symbol || al.name) + '</strong>' +
+      (al.mode === 'sample' ? '<span class="mode-badge mode-sample">SAMPLE</span>' : '') +
+      '<span class="ai-stamp" title="' + escHtml(fmtStampFull(al.created_at)) + '">' + escHtml(fmtStampFull(al.created_at)) + '</span></div>' +
+      '<div class="muted" style="font-size:11px;">Briefing: ' + src + '</div>' +
+      '<div class="sn-text">' + escHtml(al.text) + '</div>' +
+      '<ul class="sn-evidence">' + ev + '</ul></div>';
+  }).join('');
+}
+function renderSentinel() {
+  renderSentinelLiked();
+  renderSentinelWatch();
+  renderSentinelAlerts();
+}
+
+// Clearing stored data (edge dock) also clears Sentinel's own keys, so that
+// dialog stays truthful about removing everything PoolScout stored.
+if (typeof confirmClearCache === 'function') {
+  const sentinelPrevClear = confirmClearCache;
+  confirmClearCache = function () {
+    [LS_SENTINEL_WATCH_KEY, LS_SENTINEL_ALERTS_KEY, LS_SENTINEL_SETTINGS_KEY].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
+    sentinelWatch = []; sentinelAlerts = []; sentinelSettings = { auto: false, interval: 15, webhook: '' };
+    sentinelApplyTimer(); sentinelUpdateBadge();
+    if (sentinelIsActive()) initSentinel();
+    return sentinelPrevClear.apply(this, arguments);
+  };
+}
+initSentinelBoot();
 </script>
 </body>
 </html>
@@ -4012,6 +4603,35 @@ _AGENT_DEADLINE_S = 52.0   # whole /api/agent request, inside the 60s Vercel lim
 _AGENT_FC_BUDGET_S = 35.0  # the Gemini function-calling attempt
 
 
+_CACHE_MAX_SIZE = 256
+_RATE_MAX_KEYS = 1024
+
+
+def _cache_set(cache: dict, key, value, ttl: float, max_size: int = _CACHE_MAX_SIZE) -> None:
+    """Store a timestamped (monotonic_ts, ...) entry while bounding cache size."""
+    if key not in cache and len(cache) >= max_size:
+        now = time.monotonic()
+        expired = [k for k, v in cache.items() if now - v[0] >= ttl]
+        for k in expired:
+            del cache[k]
+        while len(cache) >= max_size:
+            oldest = min(cache, key=lambda k: cache[k][0])
+            del cache[oldest]
+    cache[key] = value
+
+
+def _rate_prune(bucket: dict[str, list[float]], now: float, window: float, max_keys: int = _RATE_MAX_KEYS) -> None:
+    """Evict expired IP buckets (and oldest active ones if still above cap)."""
+    if len(bucket) < max_keys:
+        return
+    expired = [k for k, hits in bucket.items() if all(now - t >= window for t in hits)]
+    for k in expired:
+        del bucket[k]
+    while len(bucket) >= max_keys:
+        oldest = min(bucket, key=lambda k: max(bucket[k]) if bucket[k] else 0.0)
+        del bucket[oldest]
+
+
 def _ai_rate_check(request: Request) -> JSONResponse | None:
     ip = _client_ip(request)
     now = time.monotonic()
@@ -4019,6 +4639,8 @@ def _ai_rate_check(request: Request) -> JSONResponse | None:
     if len(hits) >= _AI_RATE_MAX:
         return JSONResponse({"error": "Too many AI requests from this address - please wait a few minutes."}, status_code=429)
     hits.append(now)
+    if ip not in _AI_RATE:
+        _rate_prune(_AI_RATE, now, _AI_RATE_WINDOW)
     _AI_RATE[ip] = hits
     return None
 
@@ -4193,26 +4815,47 @@ async def _gemini_share_explain(facts: dict) -> tuple:
     return await _gemini_generate(prompt)
 
 
+def _finite_number(val, field: str) -> float | None:
+    """Validate that an optional numeric field is a finite int/float (not bool)."""
+    if val is None:
+        return None
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        raise ValueError(f"{field} must be a finite number")
+    return float(val)
+
+
 @app.post("/api/share/explain")
 async def api_share_explain(payload: dict, request: Request):
     limited = _ai_rate_check(request)
     if limited is not None:
         return limited
-    coins_in = payload.get("coins") or []
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "Invalid request payload"}, status_code=400)
+    coins_in = payload.get("coins")
+    if coins_in is None:
+        coins_in = []
+    if not isinstance(coins_in, list):
+        return JSONResponse({"error": "coins must be a list"}, status_code=400)
     metric = payload.get("metric") or "share"
     if metric not in ("share", "price"):
         return JSONResponse({"error": "metric must be share or price"}, status_code=400)
     coins = []
     for c in coins_in[:8]:
-        if not isinstance(c, dict) or not c.get("name"):
-            continue
-        coins.append({
-            "name": c.get("name"),
-            "liquidity_usd": c.get("liquidity_usd"),
-            "price_usd": c.get("price_usd"),
-            "share_pct": c.get("share_pct"),
-            "multiple": c.get("multiple"),
-        })
+        if not isinstance(c, dict):
+            return JSONResponse({"error": "each coin must be an object"}, status_code=400)
+        name = c.get("name")
+        if not isinstance(name, str) or not name.strip():
+            return JSONResponse({"error": "each coin must have a non-empty string name"}, status_code=400)
+        try:
+            coins.append({
+                "name": name.strip(),
+                "liquidity_usd": _finite_number(c.get("liquidity_usd"), "liquidity_usd"),
+                "price_usd": _finite_number(c.get("price_usd"), "price_usd"),
+                "share_pct": _finite_number(c.get("share_pct"), "share_pct"),
+                "multiple": _finite_number(c.get("multiple"), "multiple"),
+            })
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
     if not coins:
         return JSONResponse({"error": "Select at least one coin"}, status_code=400)
     multiples = [c["multiple"] for c in coins if c.get("multiple") is not None]
@@ -4288,21 +4931,25 @@ async def api_trends(addresses: str, metric: str, range: str) -> JSONResponse:
     params = RANGE_PARAMS[range]
 
     async def build_series(address: str) -> dict:
+        error = None
         try:
             candles = await fetch_pool_ohlcv_live(
                 address, params["timeframe"], params["aggregate"], params["limit"]
             )
-            if not candles:
-                # A pool can legitimately have zero candles (brand new, no
-                # trades yet) without CoinGecko ever returning an error -
-                # fall back to sample so the row still shows something,
-                # tagged "sample" to stay honest about where it came from.
-                raise CoinGeckoError(f"No OHLCV candles for {address}")
             mode = "live"
-        except CoinGeckoError:
-            candles = get_sample_ohlcv(address, range)
-            mode = "sample"
-        return _series_from_candles(address, metric, mode, candles)
+        except CoinGeckoError as exc:
+            sample_candles = get_sample_ohlcv(address, range)
+            if sample_candles:
+                candles = sample_candles
+                mode = "sample"
+            else:
+                candles = []
+                mode = "unavailable"
+                error = str(exc)
+        series = _series_from_candles(address, metric, mode, candles)
+        if error is not None:
+            series["error"] = error
+        return series
 
     results = await asyncio.gather(*(build_series(address) for address in pool_addresses))
     return JSONResponse({"metric": metric, "range": range, "series": results})
@@ -4368,14 +5015,12 @@ async def api_trends_explain(payload: dict, request: Request):
         return JSONResponse({"error": "range must be one of 1H, 24H, 7D, 30D"}, status_code=400)
     if not addresses:
         return JSONResponse({"error": "Select at least one pool"}, status_code=400)
-    mode = scout_mode()
     try:
-        # v3: reuse the shared 60s feed cache (the 50-pool feed costs several CoinGecko calls).
-        # FIX-4: bounded, and a feed failure no longer switches real addresses
-        # to SAMPLE OHLCV - here the feed only supplies names and liquidity.
-        pools_all = (await asyncio.wait_for(_summary_feed(), timeout=12))[0] if mode == "live" else get_sample_pools()
+        # v3: reuse the shared 60s feed cache and use the feed's actual mode
+        # instead of inferring it from the environment alone.
+        pools_all, mode = await asyncio.wait_for(_summary_feed(), timeout=12)
     except Exception:
-        pools_all = []
+        pools_all, mode = [], scout_mode()
     by_addr = {p.get("address"): p for p in pools_all}
     params = RANGE_PARAMS[rng]
 
@@ -4581,10 +5226,12 @@ def _rules_explain(facts: dict) -> str:
             return "$" + f"{v:.10f}".rstrip("0")
         return f"${v:,.6g}"
 
+    chg = facts.get("price_change_24h_pct")
+    chg_str = f"{chg}%" if isinstance(chg, (int, float)) else "not available"
     obs = (
         f"{name} ({symbol}) scores {facts.get('score')} ({facts.get('verdict')}) on its main pool "
         f"{facts.get('pool_name')}; price {_fmt_price(facts.get('price_usd'))}, {facts.get('liquidity_label') or 'liquidity'} {_fmt_money(facts.get('liquidity_usd'))}, "
-        f"24h volume {_fmt_money(facts.get('volume_24h_usd'))}, 24h price change {facts.get('price_change_24h_pct')}%."
+        f"24h volume {_fmt_money(facts.get('volume_24h_usd'))}, 24h price change {chg_str}."
     )
     bd = facts.get("breakdown") or {}
     top_key = min(bd, key=lambda k: bd.get(k) or 0) if bd else None
@@ -4644,23 +5291,27 @@ async def _gemini_generate(prompt: str) -> tuple[str | None, str | None]:
             for model in models:
                 if time.monotonic() > deadline:
                     break
-                resp = await client.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    params={"key": api_key},
-                    json={
-                        "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": _thinking_config(model)},
-                    },
-                )
-                if resp.status_code != 200:
-                    last_err = ("HTTP %s on %s: %s" % (resp.status_code, model, resp.text[:200])).replace(api_key, "***")
+                try:
+                    resp = await client.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                        headers={"x-goog-api-key": api_key},
+                        json={
+                            "contents": [{"parts": [{"text": prompt}]}],
+                            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": _thinking_config(model)},
+                        },
+                    )
+                    if resp.status_code != 200:
+                        last_err = ("HTTP %s on %s: %s" % (resp.status_code, model, resp.text[:200])).replace(api_key, "***")
+                        continue
+                    data = resp.json()
+                    parts = data["candidates"][0]["content"]["parts"]
+                    text = "".join(part.get("text", "") for part in parts).strip()
+                    if text:
+                        return text, model
+                    last_err = f"empty response from {model}"
+                except Exception as exc:
+                    last_err = ("%s on %s: %s" % (type(exc).__name__, model, str(exc)[:120])).replace(api_key, "***")
                     continue
-                data = resp.json()
-                parts = data["candidates"][0]["content"]["parts"]
-                text = "".join(part.get("text", "") for part in parts).strip()
-                if text:
-                    return text, model
-                last_err = f"empty response from {model}"
         return None, last_err
     except Exception as exc:
         return None, ("%s: %s" % (type(exc).__name__, str(exc)[:120])).replace(api_key, "***")
@@ -4682,7 +5333,7 @@ async def api_agent(payload: dict, request: Request) -> JSONResponse:
                 body = json.loads(bytes(resp.body))
                 # FIX-12: a partial (deadline-hit) report is never cached
                 if body.get("agent_mode") != "pipeline-partial":
-                    _AGENT_CACHE[address] = (time.monotonic(), body)
+                    _cache_set(_AGENT_CACHE, address, (time.monotonic(), body), _AGENT_CACHE_TTL)
             except Exception:
                 pass
         return resp
@@ -4775,6 +5426,11 @@ async def _tool_overview(ctx: dict):
 
 
 async def _tool_top_holders(ctx: dict):
+    if ctx["mode"] is None:
+        return (
+            {"tool": "get_top_holders", "status": "unavailable", "detail": "Needs get_token_overview first"},
+            {"available": False, "reason": "call get_token_overview first"},
+        )
     if ctx["mode"] != "live":
         return (
             {"tool": "get_top_holders", "status": "unavailable", "detail": "Not queried in SAMPLE mode"},
@@ -4806,6 +5462,11 @@ async def _tool_top_holders(ctx: dict):
 
 
 async def _tool_mint_authorities(ctx: dict):
+    if ctx["mode"] is None:
+        return (
+            {"tool": "get_mint_authorities", "status": "unavailable", "detail": "Needs get_token_overview first"},
+            {"available": False, "reason": "call get_token_overview first"},
+        )
     if ctx["mode"] != "live":
         return (
             {"tool": "get_mint_authorities", "status": "unavailable", "detail": "Not queried in SAMPLE mode"},
@@ -5063,21 +5724,28 @@ async def _gemini_fc_call(contents: list, tools: list | None = None):
             for model in models:
                 if time.monotonic() > deadline:
                     break
-                resp = await client.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    params={"key": api_key},
-                    json={
-                        "contents": contents,
-                        "tools": [{"functionDeclarations": tools or _FC_TOOLS}],
-                        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": _thinking_config(model)},
-                    },
-                )
-                if resp.status_code != 200:
-                    last_err = ("HTTP %s on %s: %s" % (resp.status_code, model, resp.text[:200])).replace(api_key, "***")
+                try:
+                    resp = await client.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                        headers={"x-goog-api-key": api_key},
+                        json={
+                            "contents": contents,
+                            "tools": [{"functionDeclarations": tools or _FC_TOOLS}],
+                            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": _thinking_config(model)},
+                        },
+                    )
+                    if resp.status_code != 200:
+                        last_err = ("HTTP %s on %s: %s" % (resp.status_code, model, resp.text[:200])).replace(api_key, "***")
+                        continue
+                    data = resp.json()
+                    content = data["candidates"][0]["content"]
+                    if not isinstance(content, dict) or not content.get("parts"):
+                        last_err = f"empty response from {model}"
+                        continue
+                    return content, model, None
+                except Exception as exc:
+                    last_err = ("%s on %s: %s" % (type(exc).__name__, model, str(exc)[:120])).replace(api_key, "***")
                     continue
-                data = resp.json()
-                content = data["candidates"][0]["content"]
-                return content, model, None
         return None, None, last_err
     except Exception as exc:
         return None, None, ("%s: %s" % (type(exc).__name__, str(exc)[:120])).replace(api_key, "***")
@@ -5321,6 +5989,8 @@ def _summary_stats_rate_check(request: Request) -> JSONResponse | None:
     if len(hits) >= _SUMMARY_STATS_RATE_MAX:
         return JSONResponse({"error": "Too many summary requests from this address - please wait a few minutes."}, status_code=429)
     hits.append(now)
+    if ip not in _SUMMARY_STATS_RATE:
+        _rate_prune(_SUMMARY_STATS_RATE, now, _AI_RATE_WINDOW)
     _SUMMARY_STATS_RATE[ip] = hits
     return None
 
@@ -5471,7 +6141,7 @@ async def _summary_candles(address: str, rng: str, mode: str, sem: asyncio.Semap
                 candles = await fetch_pool_ohlcv_live(address, params["timeframe"], params["aggregate"], params["limit"])
             except CoinGeckoError:
                 return address, rng, None
-    _SUMMARY_OHLCV_CACHE[key] = (time.monotonic(), candles)
+    _cache_set(_SUMMARY_OHLCV_CACHE, key, (time.monotonic(), candles), _SUMMARY_OHLCV_TTL)
     return address, rng, candles
 
 
@@ -5839,7 +6509,7 @@ async def _summary_stats_pack(selection: str, addresses: list[str], snapshots, s
         "watch_outs": watch_outs,
         "cached": False,
     }
-    _SUMMARY_STATS_CACHE[cache_key] = (time.monotonic(), pack)
+    _cache_set(_SUMMARY_STATS_CACHE, cache_key, (time.monotonic(), pack), _SUMMARY_CACHE_TTL)
     return pack
 
 
@@ -6128,35 +6798,64 @@ def _summary_inferences(coin: dict, pool_raw: dict, cat_raw: list, insights: lis
     return out
 
 
+_INFLIGHT_SUMMARY: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple, asyncio.Task]] = weakref.WeakKeyDictionary()
+
+
+async def _dedup_summary(key: tuple, fn):
+    """Coalesce concurrent in-flight lookups for the same cache key on this loop."""
+    loop = asyncio.get_running_loop()
+    inflight = _INFLIGHT_SUMMARY.setdefault(loop, {})
+    task = inflight.get(key)
+    if task is None:
+        async def _run():
+            try:
+                return await fn()
+            finally:
+                inflight.pop(key, None)
+        task = asyncio.create_task(_run())
+        inflight[key] = task
+    return await asyncio.shield(task)
+
+
 async def _summary_context(coin: dict, ctx: dict) -> tuple[dict | None, str | None]:
     if ctx["mode"] != "live":
         return None, "not queried in SAMPLE mode"
     tok = coin.get("token_address")
     if not tok or not _addr_ok(tok):  # FIX-5
         return None, "token address unknown"
-    hit = _SUMMARY_CONTEXT_CACHE.get(("ctx", tok))
+    key = ("ctx", tok)
+    hit = _SUMMARY_CONTEXT_CACHE.get(key)
     if hit and time.monotonic() - hit[0] < _SUMMARY_CONTEXT_TTL:
         return hit[1], None
-    try:
-        data = await fetch_token_move_context_live(tok)
-    except Exception as exc:
-        return None, f"token info unavailable ({type(exc).__name__})"
-    _SUMMARY_CONTEXT_CACHE[("ctx", tok)] = (time.monotonic(), data)
-    return data, None
+
+    async def _fetch():
+        try:
+            data = await fetch_token_move_context_live(tok)
+        except Exception as exc:
+            return None, f"token info unavailable ({type(exc).__name__})"
+        _cache_set(_SUMMARY_CONTEXT_CACHE, key, (time.monotonic(), data), _SUMMARY_CONTEXT_TTL)
+        return data, None
+
+    return await _dedup_summary(key, _fetch)
 
 
 async def _summary_category_map(ctx: dict) -> dict | None:
     if ctx["mode"] != "live":
         return None
-    hit = _SUMMARY_CONTEXT_CACHE.get(("cats",))
+    key = ("cats",)
+    hit = _SUMMARY_CONTEXT_CACHE.get(key)
     if hit and time.monotonic() - hit[0] < _SUMMARY_CONTEXT_TTL * 2:
         return hit[1]
-    try:
-        data = await fetch_onchain_categories_live()
-    except Exception:
-        return None
-    _SUMMARY_CONTEXT_CACHE[("cats",)] = (time.monotonic(), data)
-    return data
+
+    async def _fetch():
+        try:
+            data = await fetch_onchain_categories_live()
+        except Exception:
+            return None
+        _cache_set(_SUMMARY_CONTEXT_CACHE, key, (time.monotonic(), data), _SUMMARY_CONTEXT_TTL * 2)
+        return data
+
+    return await _dedup_summary(key, _fetch)
 
 
 async def _summary_insights(context: dict | None, reason: str | None) -> dict:
@@ -6173,7 +6872,7 @@ async def _summary_insights(context: dict | None, reason: str | None) -> dict:
             items = await fetch_coin_insights_live(coin_id)
         except Exception:
             return {"available": False, "reason": "Coin Insights unavailable on this CoinGecko plan or right now"}
-        _SUMMARY_CONTEXT_CACHE[("ins", coin_id)] = (time.monotonic(), items)
+        _cache_set(_SUMMARY_CONTEXT_CACHE, ("ins", coin_id), (time.monotonic(), items), _SUMMARY_CONTEXT_TTL * 2)
     if not items:
         return {"available": False, "reason": "no CoinGecko insights in the last 7 days"}
     return {"available": True, "insights": [{"title": i["title"], "posted": (i.get("posted_at") or "")[:10]} for i in items]}
@@ -6449,7 +7148,7 @@ async def api_summary(payload: dict, request: Request):
             "cached": False,
         },
     }
-    _SUMMARY_TEXT_CACHE[cache_key] = (time.monotonic(), body)
+    _cache_set(_SUMMARY_TEXT_CACHE, cache_key, (time.monotonic(), body), _SUMMARY_CACHE_TTL)
     return JSONResponse(body)
 
 
@@ -6469,3 +7168,708 @@ def _summary_top_n(raw) -> int | None:
     except (TypeError, ValueError):
         return None
     return max(1, min(SUMMARY_MAX_COINS, n))
+
+# ---------------------------------------------------------------------------
+# v4 SENTINEL - watchlist monitoring. One check pass per watched token reads
+# NEW CoinGecko endpoints (pool state, liquidity events, token trades, holder
+# history, simple token price) plus top holders and the direct Solana RPC
+# authority read, returns one labelled snapshot, and a PURE diff function
+# turns (baseline, last, current) snapshots into alert events. Gemini writes a
+# short briefing from the fired events only; otherwise a labelled rule-based
+# list is returned. Sentinel v1 monitors while the page is open - the browser
+# schedules the checks; nothing here runs in the background.
+# ---------------------------------------------------------------------------
+SENTINEL_LIQ_DROP_PCT = 20.0            # main-pool liquidity drop since last check -> warning
+SENTINEL_LIQ_DROP_CRITICAL_PCT = 40.0   # ... -> critical
+SENTINEL_REMOVE_EVENT_SHARE_PCT = 15.0  # one remove-liquidity event vs current pool liquidity -> warning
+SENTINEL_PRICE_MOVE_PCT = 25.0          # |price move| since last check -> warning
+SENTINEL_TOP10_RISE_PP = 5.0            # top-10 holder share up (percentage points) vs baseline -> warning
+SENTINEL_HOLDER_DROP_PCT = 10.0         # holder count down vs baseline -> warning
+SENTINEL_SELL_SHARE_PCT = 70.0          # sells' share of recent-trade USD volume -> info (evidence only)
+SENTINEL_SELL_WINDOW = 20               # ... over the last N trades
+SENTINEL_SELL_MIN_TRADES = 5            # fewer trades than this = not enough flow to judge
+SENTINEL_TOP_HOLDERS_N = 10
+SENTINEL_INTERVALS_MIN = (5, 15, 30)
+SENTINEL_MAX_WATCH = 20
+SENTINEL_MAX_ALERTS = 50
+SENTINEL_NOTE = "Sentinel v1 monitors while this page is open."
+SENTINEL_SEVERITIES = ("info", "warning", "critical")
+_SENTINEL_SECTION_TIMEOUT = 15.0
+_SENTINEL_CHECK_CACHE: dict = {}
+_SENTINEL_CHECK_TTL = 20.0
+_SENTINEL_CHECK_RATE: dict = {}
+_SENTINEL_CHECK_RATE_MAX = 120          # per IP per _AI_RATE_WINDOW (20 tokens x a few manual checks)
+_SENTINEL_EXPLAIN_CACHE: dict = {}
+_SENTINEL_EXPLAIN_TTL = 600.0
+_SENTINEL_ADVICE_RE = re.compile(
+    r"\b(buy now|sell now|should (buy|sell)|consider (buying|selling)|invest|investing|investment|recommend\w*|"
+    r"price target|guaranteed|will (rise|fall|reach|moon|pump|dump|recover|crash))\b",
+    re.I,
+)
+_SENTINEL_ACCUSE_RE = re.compile(
+    r"\b(rug ?pull\w*|rugged|scam\w*|fraud\w*|manipulat\w*|pump[- ]and[- ]dump|insider\w*|exit scam|honeypot|"
+    r"wash[- ]trad\w*|dumping|dumped|dumpers?)\b",
+    re.I,
+)
+
+SENTINEL_RULES = [
+    {"id": "liquidity_drop", "title": "Liquidity drop", "severity": "warning",
+     "threshold": f"liquidity down >= {SENTINEL_LIQ_DROP_PCT:g}% since last check, or one remove-liquidity event >= "
+                  f"{SENTINEL_REMOVE_EVENT_SHARE_PCT:g}% of current pool liquidity (critical at >= {SENTINEL_LIQ_DROP_CRITICAL_PCT:g}% drop)",
+     "compares": "last check", "endpoints": ["pool_state", "pool_liquidity_events"]},
+    {"id": "price_move", "title": "Price move", "severity": "warning",
+     "threshold": f"price up or down >= {SENTINEL_PRICE_MOVE_PCT:g}% since last check",
+     "compares": "last check", "endpoints": ["token_price_simple", "pool_state"]},
+    {"id": "top10_concentration", "title": "Holder concentration up", "severity": "warning",
+     "threshold": f"top-{SENTINEL_TOP_HOLDERS_N} holder share up >= {SENTINEL_TOP10_RISE_PP:g} percentage points",
+     "compares": "baseline (fires once when crossed)", "endpoints": ["top_holders"]},
+    {"id": "holder_drop", "title": "Holder count down", "severity": "warning",
+     "threshold": f"holder count down >= {SENTINEL_HOLDER_DROP_PCT:g}%",
+     "compares": "baseline (fires once when crossed)", "endpoints": ["token_holders_chart"]},
+    {"id": "authority_change", "title": "Mint/freeze authority changed", "severity": "critical",
+     "threshold": "mint or freeze authority differs from baseline",
+     "compares": "baseline (fires on each new change)", "endpoints": ["Solana RPC getAccountInfo"]},
+    {"id": "sell_pressure", "title": "Recent trades skew to sells", "severity": "info",
+     "threshold": f"sells >= {SENTINEL_SELL_SHARE_PCT:g}% of the last {SENTINEL_SELL_WINDOW} trades' USD volume",
+     "compares": "now (fires once when crossed)", "endpoints": ["token_trades"]},
+]
+SENTINEL_RULE_IDS = tuple(r["id"] for r in SENTINEL_RULES)
+_SENTINEL_RULE_TITLES = {r["id"]: r["title"] for r in SENTINEL_RULES}
+
+
+def _sentinel_rate_check(request: Request) -> JSONResponse | None:
+    ip = _client_ip(request)
+    now = time.monotonic()
+    hits = [t for t in _SENTINEL_CHECK_RATE.get(ip, []) if now - t < _AI_RATE_WINDOW]
+    if len(hits) >= _SENTINEL_CHECK_RATE_MAX:
+        return JSONResponse({"error": "Too many Sentinel checks from this address - please wait a few minutes."}, status_code=429)
+    hits.append(now)
+    if ip not in _SENTINEL_CHECK_RATE:
+        _rate_prune(_SENTINEL_CHECK_RATE, now, _AI_RATE_WINDOW)
+    _SENTINEL_CHECK_RATE[ip] = hits
+    return None
+
+
+def _sentinel_reason(exc: BaseException) -> str:
+    """Short, honest failure label. FIX-14 style: never echo exception text
+    (it can carry an RPC URL or key)."""
+    if isinstance(exc, asyncio.TimeoutError):
+        return "timed out"
+    if isinstance(exc, CoinGeckoError):
+        status = getattr(exc, "status", None)
+        if status == 404:
+            return "no data from CoinGecko for this address (HTTP 404)"
+        if status in (401, 403):
+            return f"not available on this CoinGecko plan (HTTP {status})"
+        if status == 429:
+            return "CoinGecko rate limit reached (HTTP 429)"
+        return f"CoinGecko unavailable (HTTP {status})" if status else "CoinGecko network or response error"
+    if isinstance(exc, SolanaRPCError):
+        return "Solana RPC read failed"
+    return f"failed ({type(exc).__name__})"
+
+
+def _sn_finite(v) -> float | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return None
+    return float(v)
+
+
+def _sentinel_trades_summary(trades: list[dict], window: int = SENTINEL_SELL_WINDOW) -> dict:
+    """Pure: buy/sell split of the newest ``window`` trades (by count and USD volume)."""
+    recent = [t for t in (trades or []) if isinstance(t, dict)][:window]
+    buys = [t for t in recent if t.get("kind") == "buy"]
+    sells = [t for t in recent if t.get("kind") == "sell"]
+    buy_vol = round(sum(_sn_finite(t.get("volume_usd")) or 0.0 for t in buys), 2)
+    sell_vol = round(sum(_sn_finite(t.get("volume_usd")) or 0.0 for t in sells), 2)
+    total = buy_vol + sell_vol
+    times = [t.get("time") for t in recent if t.get("time")]
+    return {
+        "count": len(recent),
+        "window": window,
+        "buy_count": len(buys),
+        "sell_count": len(sells),
+        "buy_volume_usd": buy_vol,
+        "sell_volume_usd": sell_vol,
+        "sell_share_pct": round(sell_vol / total * 100.0, 2) if total > 0 else None,
+        "newest_trade_at": max(times) if times else None,
+        "oldest_trade_at": min(times) if times else None,
+    }
+
+
+async def _sn_guard(coro):
+    """Run one section fetch under the per-section timeout; failures come back
+    as exceptions (never raised) so one source can't fail the whole pass."""
+    try:
+        return await asyncio.wait_for(coro, timeout=_SENTINEL_SECTION_TIMEOUT)
+    except Exception as exc:  # noqa: BLE001 - every failure becomes "unavailable"
+        return exc
+
+
+async def _sentinel_snapshot(address: str) -> dict:
+    """One Sentinel check pass for one token: resolve the main pool, then read
+    every section in parallel. Every section carries endpoint + source +
+    available; a failed section is unavailable, never fabricated."""
+    checked_at = _now_iso()
+    paths = sentinel_paths(address)
+    pools_or_exc = await _sn_guard(fetch_token_pools_live(address))
+    mode = "live"
+    pools: list[dict] = []
+    pools_reason = None
+    if isinstance(pools_or_exc, Exception):
+        sample_pools = get_sample_pools_for_token(address)
+        if get_sample_token(address) is not None and sample_pools:
+            mode, pools = "sample", sample_pools
+        else:
+            pools_reason = _sentinel_reason(pools_or_exc)
+    else:
+        pools = pools_or_exc
+    main_pool = max(pools, key=lambda p: p.get("liquidity_usd") or 0, default=None)
+    pool_addr = main_pool.get("address") if main_pool else None
+    if pool_addr in (None, "n/a"):
+        pool_addr = None
+    paths = sentinel_paths(address, pool_addr)
+    no_pool = f"main pool could not be resolved ({pools_reason or 'no pool found'})"
+
+    sections: dict[str, dict] = {}
+    if mode == "sample":
+        tag = SAMPLE_SOURCE_TAG
+        not_sample = "not queried in SAMPLE mode"
+        state = get_sample_pool_state(pool_addr) if pool_addr else None
+        events = get_sample_liquidity_events(pool_addr) if pool_addr else None
+        results = {
+            "pool_state": state or CoinGeckoError("no SAMPLE fixture", status=404),
+            "pool_liquidity_events": events or CoinGeckoError("no SAMPLE fixture", status=404),
+            "token_trades": get_sample_token_trades(address) or CoinGeckoError("no SAMPLE fixture", status=404),
+            "token_holders_chart": get_sample_holders_chart(address) or CoinGeckoError("no SAMPLE fixture", status=404),
+            "token_price_simple": get_sample_token_price([address]) or CoinGeckoError("no SAMPLE fixture", status=404),
+        }
+        sections["top_holders"] = sentinel_unavailable("top_holders", tag, not_sample)
+        sections["authorities"] = sentinel_unavailable("Solana RPC getAccountInfo", tag, not_sample)
+    else:
+        jobs = {
+            "token_trades": fetch_token_trades_live(address),
+            "token_holders_chart": fetch_token_holders_chart_live(address),
+            "token_price_simple": fetch_token_price_simple_live([address]),
+            "top_holders": fetch_top_holders_live(address),
+            "authorities": fetch_mint_info_rpc(address),
+        }
+        if pool_addr:
+            jobs["pool_state"] = fetch_pool_state_live(pool_addr)
+            jobs["pool_liquidity_events"] = fetch_pool_liquidity_events_live(pool_addr)
+        done = await asyncio.gather(*(_sn_guard(c) for c in jobs.values()))
+        results = dict(zip(jobs.keys(), done))
+        tag = None
+
+    def src(key: str) -> str | None:
+        return tag or paths.get(key)
+
+    # -- main pool liquidity (pool_state)
+    r = results.get("pool_state")
+    pool_state = None
+    if not pool_addr:
+        sections["liquidity"] = sentinel_unavailable("pool_state", None, no_pool)
+    elif isinstance(r, Exception) or r is None:
+        sections["liquidity"] = sentinel_unavailable("pool_state", src("pool_state"), _sentinel_reason(r) if r else "no data")
+    else:
+        pool_state = r.get("pool") or {}
+        liq = _sn_finite(pool_state.get("liquidity_usd"))
+        sections["liquidity"] = (
+            {"available": True, "endpoint": "pool_state", "source": src("pool_state"), "value_usd": liq, "pool_address": pool_addr}
+            if liq is not None else sentinel_unavailable("pool_state", src("pool_state"), "pool reports no reserve_in_usd")
+        )
+
+    # -- price (token_price_simple; pool_state base-token price as a labelled fallback)
+    r = results.get("token_price_simple")
+    price = None if isinstance(r, Exception) or r is None else _sn_finite((r.get("prices") or {}).get(address))
+    if price is not None:
+        sections["price"] = {"available": True, "endpoint": "token_price_simple", "source": src("token_price_simple"), "value_usd": price}
+    elif pool_state and _sn_finite(pool_state.get("price_usd")) is not None:
+        sections["price"] = {"available": True, "endpoint": "pool_state", "source": src("pool_state"),
+                             "value_usd": _sn_finite(pool_state.get("price_usd")),
+                             "note": "token_price_simple unavailable - main-pool base-token price used"}
+    else:
+        why = _sentinel_reason(r) if isinstance(r, Exception) else "no price returned"
+        sections["price"] = sentinel_unavailable("token_price_simple", src("token_price_simple"), why)
+
+    # -- top-10 holder share (existing top_holders fetcher)
+    if "top_holders" not in sections:
+        r = results.get("top_holders")
+        share = None if isinstance(r, Exception) or r is None else _sn_finite(r.get("top10_share_pct"))
+        sections["top_holders"] = (
+            {"available": True, "endpoint": "top_holders", "source": paths["top_holders"], "top10_share_pct": share}
+            if share is not None else sentinel_unavailable(
+                "top_holders", paths["top_holders"], _sentinel_reason(r) if isinstance(r, Exception) else "no holder shares returned")
+        )
+
+    # -- holder count (latest holders_chart point)
+    r = results.get("token_holders_chart")
+    if isinstance(r, Exception) or r is None:
+        sections["holders"] = sentinel_unavailable("token_holders_chart", src("token_holders_chart"), _sentinel_reason(r) if r else "no data")
+    else:
+        latest = r.get("latest") or {}
+        sections["holders"] = {"available": True, "endpoint": "token_holders_chart", "source": src("token_holders_chart"),
+                               "count": latest.get("holders"), "as_of": latest.get("t")}
+
+    # -- mint / freeze authority (direct Solana RPC re-check)
+    if "authorities" not in sections:
+        r = results.get("authorities")
+        if isinstance(r, Exception) or r is None:
+            sections["authorities"] = sentinel_unavailable("Solana RPC getAccountInfo", "Solana RPC getAccountInfo",
+                                                           _sentinel_reason(r) if r else "no data")
+        else:
+            sections["authorities"] = {
+                "available": True, "endpoint": "Solana RPC getAccountInfo", "source": r.get("source"),
+                "mint_authority": r.get("mint_authority"), "freeze_authority": r.get("freeze_authority"),
+                "mint_authority_set": r.get("mint_authority") is not None,
+                "freeze_authority_set": r.get("freeze_authority") is not None,
+            }
+
+    # -- recent liquidity events (main pool)
+    r = results.get("pool_liquidity_events")
+    if not pool_addr:
+        sections["liquidity_events"] = sentinel_unavailable("pool_liquidity_events", None, no_pool)
+    elif isinstance(r, Exception) or r is None:
+        sections["liquidity_events"] = sentinel_unavailable("pool_liquidity_events", src("pool_liquidity_events"),
+                                                            _sentinel_reason(r) if r else "no data")
+    else:
+        sections["liquidity_events"] = {"available": True, "endpoint": "pool_liquidity_events",
+                                        "source": src("pool_liquidity_events"), "events": (r.get("events") or [])[:10]}
+
+    # -- recent trades summary
+    r = results.get("token_trades")
+    if isinstance(r, Exception) or r is None:
+        sections["trades"] = sentinel_unavailable("token_trades", src("token_trades"), _sentinel_reason(r) if r else "no data")
+    else:
+        sections["trades"] = {"available": True, "endpoint": "token_trades", "source": src("token_trades"),
+                              **_sentinel_trades_summary(r.get("trades") or [])}
+
+    if mode == "live" and not any(s.get("available") for s in sections.values()):
+        mode = "unavailable"
+    return {
+        "token_address": address,
+        "checked_at": checked_at,
+        "mode": mode,
+        "main_pool": {
+            "available": bool(pool_addr),
+            "address": pool_addr,
+            "name": (main_pool or {}).get("name"),
+            "endpoint": "token_pools",
+            "source": SAMPLE_SOURCE_TAG if mode == "sample" else paths["token_pools"],
+            "pools_found": len(pools),
+            **({} if pool_addr else {"reason": no_pool}),
+        },
+        "sections": sections,
+        "note": SENTINEL_NOTE,
+    }
+
+
+# ---- pure diffing ---------------------------------------------------------
+def _sn_section(snap, name: str) -> dict | None:
+    secs = snap.get("sections") if isinstance(snap, dict) else None
+    sec = secs.get(name) if isinstance(secs, dict) else None
+    return sec if isinstance(sec, dict) and sec.get("available") is True else None
+
+
+def _sn_value(snap, name: str, key: str) -> float | None:
+    sec = _sn_section(snap, name)
+    return _sn_finite(sec.get(key)) if sec else None
+
+
+def _sn_time(value) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _sn_ev(label: str, value, display: str, sec: dict | None, endpoint: str | None = None) -> dict:
+    return {
+        "label": label,
+        "value": value,
+        "display": display,
+        "endpoint": endpoint or (sec or {}).get("endpoint"),
+        "source": (sec or {}).get("source"),
+    }
+
+
+def _sn_short(addr) -> str:
+    if not addr:
+        return "none (revoked)"
+    a = str(addr)
+    return a if len(a) <= 12 else a[:4] + "…" + a[-4:]
+
+
+_SEV_RANK = {s: i for i, s in enumerate(SENTINEL_SEVERITIES)}
+
+
+def sentinel_diff(baseline: dict | None, last: dict | None, current: dict | None) -> dict:
+    """PURE event diff for one token. ``baseline`` = first snapshot, ``last`` =
+    previous check (defaults to baseline), ``current`` = this check.
+
+    - liquidity drop / price move compare against the LAST check;
+    - top-10 share, holder count and authorities compare against the
+      BASELINE and fire once when the threshold is crossed (not again on
+      every later check while it stays crossed);
+    - sell pressure looks at the current trades and fires once when crossed.
+    A rule whose inputs are unavailable on either side is skipped (listed
+    under ``skipped`` with the reason) - never guessed."""
+    events: list[dict] = []
+    skipped: list[dict] = []
+    if not isinstance(baseline, dict) or not isinstance(current, dict):
+        return {"events": [], "skipped": [{"rule": "*", "reason": "baseline or current snapshot missing"}], "severity": None}
+    last = last if isinstance(last, dict) else baseline
+    if baseline.get("token_address") != current.get("token_address"):
+        return {"events": [], "skipped": [{"rule": "*", "reason": "snapshots belong to different tokens"}], "severity": None}
+    if current.get("mode") not in ("live", "sample"):
+        return {"events": [], "skipped": [{"rule": "*", "reason": "current check returned no data"}], "severity": None}
+    if baseline.get("mode") != current.get("mode"):
+        reason = f"data mode changed ({baseline.get('mode')} -> {current.get('mode')}); re-baseline to compare"
+        return {"events": [], "skipped": [{"rule": r, "reason": reason} for r in SENTINEL_RULE_IDS], "severity": None}
+    last_ok = last.get("mode") == current.get("mode")
+
+    def skip(rule: str, reason: str) -> None:
+        skipped.append({"rule": rule, "reason": reason})
+
+    # 1. liquidity drop since last check, or a large remove-liquidity event
+    prev_sec, cur_sec = _sn_section(last, "liquidity"), _sn_section(current, "liquidity")
+    if not last_ok:
+        skip("liquidity_drop", "last check was in a different data mode")
+    elif not prev_sec or not cur_sec:
+        skip("liquidity_drop", "main-pool liquidity unavailable on the last or current check")
+    elif prev_sec.get("pool_address") != cur_sec.get("pool_address"):
+        skip("liquidity_drop", "main pool changed since the last check")
+    else:
+        prev_liq, cur_liq = _sn_finite(prev_sec.get("value_usd")), _sn_finite(cur_sec.get("value_usd"))
+        drop = (prev_liq - cur_liq) / prev_liq * 100.0 if prev_liq and cur_liq is not None and prev_liq > 0 else None
+        big_removes = []
+        ev_sec = _sn_section(current, "liquidity_events")
+        last_at = _sn_time(last.get("checked_at"))
+        if ev_sec and cur_liq and cur_liq > 0:
+            for e in ev_sec.get("events") or []:
+                if not isinstance(e, dict) or e.get("kind") != "remove":
+                    continue
+                t, vol = _sn_time(e.get("time")), _sn_finite(e.get("volume_usd"))
+                if vol is None or (last_at and t and t <= last_at):
+                    continue  # only events after the last check
+                share = vol / cur_liq * 100.0
+                if share >= SENTINEL_REMOVE_EVENT_SHARE_PCT:
+                    big_removes.append((e, vol, share))
+        if (drop is not None and drop >= SENTINEL_LIQ_DROP_PCT) or big_removes:
+            sev = "critical" if drop is not None and drop >= SENTINEL_LIQ_DROP_CRITICAL_PCT else "warning"
+            parts, evidence = [], [
+                _sn_ev("Main-pool liquidity (last check)", prev_liq, _sm_money(prev_liq), prev_sec),
+                _sn_ev("Main-pool liquidity (now)", cur_liq, _sm_money(cur_liq), cur_sec),
+            ]
+            if drop is not None:
+                evidence.append(_sn_ev("Liquidity change since last check", round(-drop, 2), _sm_pct(-drop), cur_sec))
+                if drop >= SENTINEL_LIQ_DROP_PCT:
+                    parts.append(f"Main-pool liquidity fell {drop:.1f}% since the last check ({_sm_money(prev_liq)} to {_sm_money(cur_liq)}).")
+            for e, vol, share in big_removes[:3]:
+                parts.append(f"A remove-liquidity event of {_sm_money(vol)} equals {share:.1f}% of current pool liquidity.")
+                evidence.append(_sn_ev("Remove-liquidity event", round(vol, 2), _sm_money(vol), ev_sec))
+                evidence.append(_sn_ev("Event vs current liquidity", round(share, 2), f"{share:.1f}%", ev_sec))
+            events.append({"rule": "liquidity_drop", "title": _SENTINEL_RULE_TITLES["liquidity_drop"], "severity": sev,
+                           "message": " ".join(parts), "evidence": evidence})
+
+    # 2. price move since last check
+    p_prev, p_cur = _sn_value(last, "price", "value_usd"), _sn_value(current, "price", "value_usd")
+    if not last_ok:
+        skip("price_move", "last check was in a different data mode")
+    elif p_prev is None or p_cur is None or p_prev <= 0:
+        skip("price_move", "price unavailable on the last or current check")
+    else:
+        move = (p_cur - p_prev) / p_prev * 100.0
+        if abs(move) >= SENTINEL_PRICE_MOVE_PCT:
+            sec_prev, sec_cur = _sn_section(last, "price"), _sn_section(current, "price")
+            events.append({
+                "rule": "price_move", "title": _SENTINEL_RULE_TITLES["price_move"], "severity": "warning",
+                "message": f"Price moved {_sm_pct(move)} since the last check ({_sm_price(p_prev)} to {_sm_price(p_cur)}).",
+                "evidence": [
+                    _sn_ev("Price (last check)", p_prev, _sm_price(p_prev), sec_prev),
+                    _sn_ev("Price (now)", p_cur, _sm_price(p_cur), sec_cur),
+                    _sn_ev("Price change since last check", round(move, 2), _sm_pct(move), sec_cur),
+                ],
+            })
+
+    # 3. top-10 holder share up vs baseline (fires once when crossed)
+    t_base, t_cur = _sn_value(baseline, "top_holders", "top10_share_pct"), _sn_value(current, "top_holders", "top10_share_pct")
+    t_last = _sn_value(last, "top_holders", "top10_share_pct") if last_ok else None
+    if t_base is None or t_cur is None:
+        skip("top10_concentration", "top-10 holder share unavailable on the baseline or current check")
+    else:
+        rise = t_cur - t_base
+        already = t_last is not None and (t_last - t_base) >= SENTINEL_TOP10_RISE_PP and last.get("checked_at") != baseline.get("checked_at")
+        if rise >= SENTINEL_TOP10_RISE_PP and not already:
+            sec_b, sec_c = _sn_section(baseline, "top_holders"), _sn_section(current, "top_holders")
+            events.append({
+                "rule": "top10_concentration", "title": _SENTINEL_RULE_TITLES["top10_concentration"], "severity": "warning",
+                "message": f"The top-10 holders now hold {t_cur:.2f}% of supply, up {rise:.2f} percentage points from the baseline ({t_base:.2f}%).",
+                "evidence": [
+                    _sn_ev("Top-10 holder share (baseline)", t_base, f"{t_base:.2f}%", sec_b),
+                    _sn_ev("Top-10 holder share (now)", t_cur, f"{t_cur:.2f}%", sec_c),
+                    _sn_ev("Change (percentage points)", round(rise, 2), f"{rise:+.2f} pp", sec_c),
+                ],
+            })
+
+    # 4. holder count down vs baseline (fires once when crossed)
+    h_base, h_cur = _sn_value(baseline, "holders", "count"), _sn_value(current, "holders", "count")
+    h_last = _sn_value(last, "holders", "count") if last_ok else None
+    if h_base is None or h_cur is None or h_base <= 0:
+        skip("holder_drop", "holder count unavailable on the baseline or current check")
+    else:
+        hdrop = (h_base - h_cur) / h_base * 100.0
+        already = h_last is not None and (h_base - h_last) / h_base * 100.0 >= SENTINEL_HOLDER_DROP_PCT and last.get("checked_at") != baseline.get("checked_at")
+        if hdrop >= SENTINEL_HOLDER_DROP_PCT and not already:
+            sec_b, sec_c = _sn_section(baseline, "holders"), _sn_section(current, "holders")
+            events.append({
+                "rule": "holder_drop", "title": _SENTINEL_RULE_TITLES["holder_drop"], "severity": "warning",
+                "message": f"Holder count is {int(h_cur):,}, down {hdrop:.1f}% from the baseline ({int(h_base):,}).",
+                "evidence": [
+                    _sn_ev("Holder count (baseline)", int(h_base), f"{int(h_base):,}", sec_b),
+                    _sn_ev("Holder count (now)", int(h_cur), f"{int(h_cur):,}", sec_c),
+                    _sn_ev("Change vs baseline", round(-hdrop, 2), _sm_pct(-hdrop), sec_c),
+                ],
+            })
+
+    # 5. mint / freeze authority differs from baseline -> CRITICAL (each new change)
+    a_base, a_cur = _sn_section(baseline, "authorities"), _sn_section(current, "authorities")
+    a_last = _sn_section(last, "authorities") if last_ok else None
+    if not a_base or not a_cur:
+        skip("authority_change", "authority read unavailable on the baseline or current check")
+    else:
+        changed, evidence = [], []
+        for key, label in (("mint_authority", "Mint authority"), ("freeze_authority", "Freeze authority")):
+            b, c = a_base.get(key), a_cur.get(key)
+            if b != c and (a_last is None or a_last.get(key) != c):
+                changed.append(f"{label.lower()} changed from {_sn_short(b)} at baseline to {_sn_short(c)} now")
+                evidence.append(_sn_ev(f"{label} (baseline)", b, _sn_short(b), a_base))
+                evidence.append(_sn_ev(f"{label} (now)", c, _sn_short(c), a_cur))
+        if changed:
+            events.append({
+                "rule": "authority_change", "title": _SENTINEL_RULE_TITLES["authority_change"], "severity": "critical",
+                "message": "On-chain " + "; ".join(changed) + " (direct Solana RPC read).",
+                "evidence": evidence,
+            })
+
+    # 6. sell pressure in the last N trades -> info, evidence-only wording
+    tr = _sn_section(current, "trades")
+    if not tr or _sn_finite(tr.get("sell_share_pct")) is None:
+        skip("sell_pressure", "recent trades unavailable on the current check")
+    elif (tr.get("count") or 0) < SENTINEL_SELL_MIN_TRADES:
+        skip("sell_pressure", f"fewer than {SENTINEL_SELL_MIN_TRADES} recent trades")
+    else:
+        share = _sn_finite(tr.get("sell_share_pct"))
+        prev_tr = _sn_section(last, "trades") if last_ok else None
+        prev_share = _sn_finite(prev_tr.get("sell_share_pct")) if prev_tr else None
+        already = prev_share is not None and prev_share >= SENTINEL_SELL_SHARE_PCT and last.get("checked_at") != baseline.get("checked_at")
+        if share >= SENTINEL_SELL_SHARE_PCT and not already:
+            sv, bv, n = _sn_finite(tr.get("sell_volume_usd")), _sn_finite(tr.get("buy_volume_usd")), int(tr.get("count") or 0)
+            events.append({
+                "rule": "sell_pressure", "title": _SENTINEL_RULE_TITLES["sell_pressure"], "severity": "info",
+                "message": (f"Recent trades skew to sells: sells were {share:.1f}% of the USD volume of the last {n} trades "
+                            f"({_sm_money(sv)} sells vs {_sm_money(bv)} buys). This describes recent trade flow only."),
+                "evidence": [
+                    _sn_ev("Sell share of recent-trade volume", share, f"{share:.1f}%", tr),
+                    _sn_ev("Sell volume (recent trades)", sv, _sm_money(sv), tr),
+                    _sn_ev("Buy volume (recent trades)", bv, _sm_money(bv), tr),
+                    _sn_ev("Trades counted", n, str(n), tr),
+                ],
+            })
+
+    events.sort(key=lambda e: _SEV_RANK.get(e["severity"], 0), reverse=True)
+    top = events[0]["severity"] if events else None
+    return {
+        "events": events,
+        "skipped": skipped,
+        "severity": top,
+        "compared": {"baseline_at": baseline.get("checked_at"), "last_at": last.get("checked_at"), "current_at": current.get("checked_at")},
+    }
+
+
+# ---- briefing ---------------------------------------------------------------
+def _sentinel_clean_events(raw) -> list[dict] | None:
+    """Validate + bound the client-supplied events (None = invalid)."""
+    if not isinstance(raw, list) or not raw:
+        return None
+    out = []
+    for ev in raw[:10]:
+        if not isinstance(ev, dict) or ev.get("rule") not in SENTINEL_RULE_IDS or ev.get("severity") not in SENTINEL_SEVERITIES:
+            return None
+        evidence = []
+        for item in (ev.get("evidence") or [])[:8]:
+            if not isinstance(item, dict):
+                continue
+            evidence.append({
+                "label": str(item.get("label") or "")[:80],
+                "display": str(item.get("display") or "")[:60],
+                "endpoint": str(item.get("endpoint") or "")[:60] or None,
+            })
+        out.append({
+            "rule": ev["rule"],
+            "title": _SENTINEL_RULE_TITLES[ev["rule"]],
+            "severity": ev["severity"],
+            "message": str(ev.get("message") or "")[:400],
+            "evidence": evidence,
+        })
+    return out
+
+
+def _sentinel_facts(token: dict, mode: str, events: list[dict]) -> dict:
+    return {
+        "token": token,
+        "data_mode": "SAMPLE" if mode == "sample" else "LIVE",
+        "event_count": len(events),
+        "events": events,
+        "thresholds": {
+            "liquidity_drop_pct": SENTINEL_LIQ_DROP_PCT, "liquidity_drop_critical_pct": SENTINEL_LIQ_DROP_CRITICAL_PCT,
+            "remove_event_share_pct": SENTINEL_REMOVE_EVENT_SHARE_PCT, "price_move_pct": SENTINEL_PRICE_MOVE_PCT,
+            "top_holders_n": SENTINEL_TOP_HOLDERS_N, "top10_rise_pp": SENTINEL_TOP10_RISE_PP,
+            "holder_drop_pct": SENTINEL_HOLDER_DROP_PCT, "sell_share_pct": SENTINEL_SELL_SHARE_PCT,
+            "sell_window_trades": SENTINEL_SELL_WINDOW,
+        },
+    }
+
+
+def _sentinel_severity(events: list[dict]) -> str:
+    return max((e["severity"] for e in events), key=lambda s: _SEV_RANK.get(s, 0), default="info")
+
+
+def _rules_sentinel_briefing(facts: dict) -> str:
+    """Labelled rule-based fallback: a plain list of the fired events with their figures."""
+    tok = facts.get("token") or {}
+    name = tok.get("symbol") or tok.get("name") or "this token"
+    lines = [f"Rule-based alert for {name} ({facts.get('data_mode')} data): {len(facts.get('events') or [])} event(s) fired."]
+    for ev in facts.get("events") or []:
+        lines.append(f"- {ev['severity'].upper()} · {ev['title']}: {ev['message']}")
+    return "\n".join(lines)
+
+
+async def _gemini_sentinel_briefing(facts: dict) -> tuple:
+    prompt = (
+        "You are the alert-briefing step of PoolScout Sentinel, a monitor for one Solana token. Using ONLY the JSON facts "
+        "below (the alert events that fired and their evidence figures), write a 2 to 4 sentence plain-text briefing for the "
+        "user: say what changed, quote the key figures, and say what the evidence does and does not show. Rules: copy figures "
+        "exactly as written in the facts (for example '-32.5%' or '$182.5K'); never calculate, round, estimate or invent a "
+        "number, and leave out any figure that is not in the facts. Any explanation of why something changed must be hedged "
+        "('may', 'is consistent with', 'could indicate') and never stated as fact. Describe trading flow only as 'buys' and "
+        "'sells'; never accuse anyone of manipulation, a rug pull, a scam or dumping. No investment advice, no buy/sell "
+        "recommendations, no predictions. If data_mode is SAMPLE, say the figures are sample data. No markdown, no bullet "
+        "points.\n\nFACTS:\n" + json.dumps(facts, ensure_ascii=False)
+    )
+    return await _gemini_generate(prompt)
+
+
+def _sentinel_check_draft(text: str, facts: dict) -> str | None:
+    """Reason a Gemini briefing is rejected, or None when it may be shown."""
+    if not text or not text.strip():
+        return "Gemini returned an empty briefing"
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()]
+    if not 2 <= len(sentences) <= 4:
+        return f"Gemini's briefing had {len(sentences)} sentences instead of 2-4"
+    ungrounded = _summary_ungrounded(text, facts)
+    if ungrounded:
+        return "Gemini's briefing quoted figures not in the alert evidence (" + ", ".join(ungrounded[:4]) + ")"
+    if _SENTINEL_ADVICE_RE.search(text):
+        return "Gemini's briefing used advice or prediction language"
+    if _SENTINEL_ACCUSE_RE.search(text):
+        return "Gemini's briefing used accusatory wording"
+    if _summary_unhedged(text):
+        return "Gemini's briefing stated a cause as fact"
+    return None
+
+
+# ---- routes -----------------------------------------------------------------
+@app.get("/api/sentinel/rules")
+async def api_sentinel_rules():
+    return {
+        "rules": SENTINEL_RULES,
+        "intervals_min": list(SENTINEL_INTERVALS_MIN),
+        "max_watch": SENTINEL_MAX_WATCH,
+        "max_alerts": SENTINEL_MAX_ALERTS,
+        "note": SENTINEL_NOTE,
+    }
+
+
+@app.get("/api/sentinel/check")
+async def api_sentinel_check(request: Request, address: str = ""):
+    address = (address or "").strip()
+    if not _addr_ok(address):  # FIX-5: same validation as every other address route
+        return _bad_addr()
+    limited = _sentinel_rate_check(request)
+    if limited is not None:
+        return limited
+    hit = _SENTINEL_CHECK_CACHE.get(address)
+    if hit and time.monotonic() - hit[0] < _SENTINEL_CHECK_TTL:
+        return JSONResponse(dict(hit[1], cached=True))
+    try:
+        snap = await asyncio.wait_for(_sentinel_snapshot(address), timeout=40)
+    except Exception as exc:  # last-resort guard: still a labelled, figure-free answer, never a 500
+        snap = {
+            "token_address": address, "checked_at": _now_iso(), "mode": "unavailable",
+            "main_pool": {"available": False, "reason": _sentinel_reason(exc)},
+            "sections": {name: sentinel_unavailable(ep, None, _sentinel_reason(exc)) for name, ep in (
+                ("price", "token_price_simple"), ("liquidity", "pool_state"), ("top_holders", "top_holders"),
+                ("holders", "token_holders_chart"), ("authorities", "Solana RPC getAccountInfo"),
+                ("liquidity_events", "pool_liquidity_events"), ("trades", "token_trades"))},
+            "note": SENTINEL_NOTE,
+        }
+    snap["cached"] = False
+    if snap.get("mode") != "unavailable":
+        _cache_set(_SENTINEL_CHECK_CACHE, address, (time.monotonic(), snap), _SENTINEL_CHECK_TTL)
+    return JSONResponse(snap)
+
+
+@app.post("/api/sentinel/diff")
+async def api_sentinel_diff(payload: dict):
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "Invalid request payload"}, status_code=400)
+    baseline, last, current = payload.get("baseline"), payload.get("last"), payload.get("current")
+    if not isinstance(baseline, dict) or not isinstance(current, dict) or (last is not None and not isinstance(last, dict)):
+        return JSONResponse({"error": "baseline and current must be snapshot objects (last optional)"}, status_code=400)
+    return sentinel_diff(baseline, last, current)
+
+
+@app.post("/api/sentinel/explain")
+async def api_sentinel_explain(payload: dict, request: Request):
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "Invalid request payload"}, status_code=400)
+    events = _sentinel_clean_events(payload.get("events"))
+    if events is None:
+        return JSONResponse({"error": "events must be a non-empty list of Sentinel events"}, status_code=400)
+    tok_in = payload.get("token") if isinstance(payload.get("token"), dict) else {}
+    address = tok_in.get("address")
+    if address is not None and not _addr_ok(address):
+        return _bad_addr()
+    token = {"address": address, "name": str(tok_in.get("name") or "")[:60] or None,
+             "symbol": str(tok_in.get("symbol") or "")[:20] or None}
+    mode = "sample" if payload.get("mode") == "sample" else "live"
+    facts = _sentinel_facts(token, mode, events)
+    severity = _sentinel_severity(events)
+    base = {"severity": severity, "severity_source": "rules", "facts": facts, "generated_at": _now_iso()}
+    key = hashlib.sha256(json.dumps(facts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    hit = _SENTINEL_EXPLAIN_CACHE.get(key)
+    if hit and time.monotonic() - hit[0] < _SENTINEL_EXPLAIN_TTL:
+        return dict(hit[1], cached=True)
+    text, model, note = None, None, None
+    if not os.environ.get("GEMINI_API_KEY"):
+        note = "Gemini unavailable (GEMINI_API_KEY not set)"
+    elif _ai_rate_check(request) is not None:
+        note = "AI rate limit reached - rule-based alert shown"
+    else:
+        try:
+            text, model = await asyncio.wait_for(_gemini_sentinel_briefing(facts), timeout=20)
+        except asyncio.TimeoutError:
+            text, model = None, "timed out inside the request deadline"
+        if text:
+            text = " ".join(text.split())
+            note = _sentinel_check_draft(text, facts)
+        else:
+            note = f"Gemini unavailable ({model})"
+    if text and note is None:
+        body = dict(base, source="gemini", summary_mode="gemini", model=model, note=None, text=text, cached=False)
+    else:
+        body = dict(base, source="rules", summary_mode="rule-based", model=None, note=note,
+                    text=_rules_sentinel_briefing(facts), cached=False)
+    _cache_set(_SENTINEL_EXPLAIN_CACHE, key, (time.monotonic(), body), _SENTINEL_EXPLAIN_TTL)
+    return body
