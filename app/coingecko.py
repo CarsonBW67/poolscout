@@ -16,6 +16,7 @@ built-in SAMPLE data below and the API response is labelled mode="sample".
 from __future__ import annotations
 import asyncio
 import random
+import weakref
 from datetime import datetime, timezone, timedelta
 from typing import Any, Optional
 from urllib.parse import quote
@@ -42,6 +43,12 @@ ENDPOINTS = {
     # v3 - Summary "why did it move" evidence (each optional; failures degrade to "unavailable")
     "onchain_categories": "/onchain/categories",
     "coin_insights": "/insights",
+    # v4 - Sentinel monitoring (each optional; failures degrade to "unavailable")
+    "pool_liquidity_events": f"/onchain/networks/{NETWORK}/pools/{{pool_address}}/liquidity_events",
+    "token_trades": f"/onchain/networks/{NETWORK}/tokens/{{token_address}}/trades",
+    "token_holders_chart": f"/onchain/networks/{NETWORK}/tokens/{{token_address}}/holders_chart",
+    "token_price_simple": f"/onchain/simple/networks/{NETWORK}/token_price/{{addresses}}",
+    "pool_state": f"/onchain/networks/{NETWORK}/pools/{{address}}",
 }
 # v3: the Scout feed targets this many pools after merging + de-duplicating
 # new_pools and trending_pools pages (20 pools per CoinGecko page).
@@ -108,18 +115,31 @@ def get_plan_config() -> dict[str, Any]:
     }
 
 
+_HTTP_CLIENTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = weakref.WeakKeyDictionary()
+
+
+def _shared_client() -> httpx.AsyncClient:
+    """Return a shared AsyncClient bound to the current running event loop."""
+    loop = asyncio.get_running_loop()
+    client = _HTTP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS)
+        _HTTP_CLIENTS[loop] = client
+    return client
+
+
 async def _get(path: str) -> dict[str, Any]:
     config = get_plan_config()
     url = f"{config['base_url']}{path}"
     try:
-        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-            response = await client.get(url, headers=config["headers"])
-            if response.status_code != 200:
-                raise CoinGeckoError(
-                    f"CoinGecko returned HTTP {response.status_code} for {path}: {response.text[:200]}",
-                    status=response.status_code,
-                )
-            return response.json()
+        client = _shared_client()
+        response = await client.get(url, headers=config["headers"])
+        if response.status_code != 200:
+            raise CoinGeckoError(
+                f"CoinGecko returned HTTP {response.status_code} for {path}: {response.text[:200]}",
+                status=response.status_code,
+            )
+        return response.json()
     except CoinGeckoError:
         raise
     except httpx.HTTPError as exc:
@@ -476,6 +496,167 @@ async def fetch_coin_insights_live(coin_id: str, days: int = 7, limit: int = 3) 
     return out
 
 # ---------------------------------------------------------------------------
+# v4 SENTINEL - live fetchers for the monitoring tab. Same contract as the
+# fetchers above: each one calls the async _get, parses defensively and
+# raises CoinGeckoError when the endpoint is unavailable or the shape is
+# unexpected. It never fabricates data; main.py turns a failure into an
+# "unavailable" section via sentinel_unavailable().
+# ---------------------------------------------------------------------------
+SENTINEL_EVENTS_LIMIT = 20
+SENTINEL_TRADES_LIMIT = 20
+
+
+def sentinel_paths(token_address: str, pool_address: Optional[str] = None) -> dict[str, Optional[str]]:
+    """The exact CoinGecko path each Sentinel section is read from (used as
+    the per-section source label, also when the section is unavailable)."""
+    return {
+        "token_pools": ENDPOINTS["token_pools"].format(address=_q(token_address)),
+        "pool_state": ENDPOINTS["pool_state"].format(address=_q(pool_address)) if pool_address else None,
+        "pool_liquidity_events": (
+            ENDPOINTS["pool_liquidity_events"].format(pool_address=_q(pool_address)) if pool_address else None
+        ),
+        "token_trades": ENDPOINTS["token_trades"].format(token_address=_q(token_address)),
+        "top_holders": ENDPOINTS["top_holders"].format(address=_q(token_address)),
+        "token_holders_chart": ENDPOINTS["token_holders_chart"].format(token_address=_q(token_address)),
+        "token_price_simple": ENDPOINTS["token_price_simple"].format(addresses=_q(token_address)),
+    }
+
+
+def sentinel_unavailable(endpoint: str, source: Optional[str], reason: str) -> dict:
+    """The one shape every failed Sentinel section takes - no figures at all."""
+    return {"available": False, "endpoint": endpoint, "source": source, "reason": reason}
+
+
+def _iso_or_none(value: Any) -> Optional[str]:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(timezone.utc).isoformat()
+    except (ValueError, TypeError):
+        return None
+
+
+async def fetch_token_pools_live(address: str) -> list[dict]:
+    """Every pool that trades one token (existing token_pools endpoint),
+    normalized. Raises CoinGeckoError on failure or when no pool is found."""
+    path = ENDPOINTS["token_pools"].format(address=_q(address))
+    payload = await _get(path)
+    items = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        raise CoinGeckoError(f"Unexpected token_pools response shape for {address}")
+    pools = [_normalize_pool(p, path) for p in items if isinstance(p, dict)]
+    if not pools:
+        raise CoinGeckoError(f"No pools found for token {address}", status=404)
+    return pools
+
+
+async def fetch_pool_state_live(pool_address: str) -> dict:
+    """Current state of one pool (reserve/liquidity, base-token price, ...)."""
+    path = ENDPOINTS["pool_state"].format(address=_q(pool_address))
+    payload = await _get(path)
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("attributes"), dict):
+        raise CoinGeckoError(f"Unexpected pool response shape for {pool_address}")
+    return {"source": path, "pool": _normalize_pool(data, path)}
+
+
+async def fetch_pool_liquidity_events_live(pool_address: str, limit: int = SENTINEL_EVENTS_LIMIT) -> dict:
+    """Recent add/remove liquidity events for one pool, newest first."""
+    path = ENDPOINTS["pool_liquidity_events"].format(pool_address=_q(pool_address))
+    payload = await _get(path)
+    items = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        raise CoinGeckoError(f"Unexpected liquidity_events response shape for {pool_address}")
+    events: list[dict] = []
+    for item in items:
+        attrs = item.get("attributes") if isinstance(item, dict) else None
+        if not isinstance(attrs, dict):
+            continue
+        kind = str(attrs.get("kind") or "").lower()
+        if kind not in ("add", "remove"):
+            continue
+        events.append({
+            "kind": kind,
+            "volume_usd": _to_float(attrs.get("volume_in_usd")),
+            "time": _iso_or_none(attrs.get("block_timestamp")),
+            "tx_hash": attrs.get("tx_hash"),
+        })
+    events.sort(key=lambda e: e["time"] or "", reverse=True)
+    return {"source": path, "events": events[:limit]}
+
+
+async def fetch_token_trades_live(token_address: str, limit: int = SENTINEL_TRADES_LIMIT) -> dict:
+    """Most recent trades of one token across all pools, newest first
+    (CoinGecko excludes trades it flags as anomalous by default)."""
+    path = ENDPOINTS["token_trades"].format(token_address=_q(token_address))
+    payload = await _get(path)
+    items = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        raise CoinGeckoError(f"Unexpected token trades response shape for {token_address}")
+    trades: list[dict] = []
+    for item in items:
+        attrs = item.get("attributes") if isinstance(item, dict) else None
+        if not isinstance(attrs, dict) or attrs.get("is_anomalous") is True:
+            continue
+        kind = str(attrs.get("kind") or "").lower()
+        if kind not in ("buy", "sell"):
+            continue
+        trades.append({
+            "kind": kind,
+            "volume_usd": _to_float(attrs.get("volume_in_usd")),
+            "time": _iso_or_none(attrs.get("block_timestamp")),
+        })
+    trades.sort(key=lambda t: t["time"] or "", reverse=True)
+    return {"source": path, "trades": trades[:limit]}
+
+
+async def fetch_token_holders_chart_live(token_address: str) -> dict:
+    """Historical holder count (CoinGecko beta). Oldest-first points plus
+    the latest point. Raises CoinGeckoError when no point is returned."""
+    path = ENDPOINTS["token_holders_chart"].format(token_address=_q(token_address))
+    payload = await _get(path)
+    data = payload.get("data") if isinstance(payload, dict) else None
+    attrs = data.get("attributes") if isinstance(data, dict) else None
+    rows = attrs.get("token_holders_list") if isinstance(attrs, dict) else None
+    if not isinstance(rows, list):
+        raise CoinGeckoError(f"Unexpected holders_chart response shape for {token_address}")
+    points: list[dict] = []
+    for row in rows:
+        if not isinstance(row, (list, tuple)) or len(row) < 2:
+            continue
+        t, count = _iso_or_none(row[0]), _to_float(row[1])
+        if t is None or count is None:
+            continue
+        points.append({"t": t, "holders": int(count)})
+    points.sort(key=lambda p: p["t"])
+    if not points:
+        raise CoinGeckoError(f"No holder history returned for {token_address}", status=404)
+    return {"source": path, "points": points, "latest": points[-1]}
+
+
+async def fetch_token_price_simple_live(addresses: list[str]) -> dict:
+    """USD price for up to a few token addresses in one call. Addresses that
+    GeckoTerminal does not know are simply absent (never invented)."""
+    addrs = [a for a in addresses if a][:30]
+    if not addrs:
+        raise CoinGeckoError("No token address supplied for token_price")
+    path = ENDPOINTS["token_price_simple"].format(addresses=",".join(_q(a) for a in addrs))
+    payload = await _get(path)
+    data = payload.get("data") if isinstance(payload, dict) else None
+    attrs = data.get("attributes") if isinstance(data, dict) else None
+    raw = attrs.get("token_prices") if isinstance(attrs, dict) else None
+    if not isinstance(raw, dict):
+        raise CoinGeckoError("Unexpected token_price response shape")
+    lowered = {str(k).lower(): v for k, v in raw.items()}
+    prices: dict[str, Optional[float]] = {}
+    for a in addrs:
+        value = raw.get(a, lowered.get(a.lower()))
+        prices[a] = _to_float(value)
+    if all(v is None for v in prices.values()):
+        raise CoinGeckoError("token_price returned no price for the requested address(es)", status=404)
+    return {"source": path, "prices": prices}
+
+# ---------------------------------------------------------------------------
 # SAMPLE DATA — realistic but clearly-labelled fallback used whenever live
 # CoinGecko calls are unavailable or fail. Keep shapes identical to the
 # normalized live data above so scoring.py never has to care which mode
@@ -676,3 +857,96 @@ def get_sample_ohlcv(pool_address: str, range_key: str) -> list[dict]:
             }
         )
     return candles
+
+# ---------------------------------------------------------------------------
+# v4 SAMPLE SENTINEL FIXTURES - deterministic, clearly labelled SAMPLE data
+# for the two built-in sample tokens (WIF, BONK) and their sample pools, in
+# exactly the shapes the live Sentinel fetchers return. Timestamps are
+# relative to "now" like get_sample_ohlcv; every figure is seeded off the
+# address so repeated checks return identical values (a SAMPLE watchlist
+# therefore never fires alerts by itself).
+# ---------------------------------------------------------------------------
+SAMPLE_HOLDER_COUNTS: dict[str, int] = {
+    "SampLeTokenWifxxxxxxxxxxxxxxxxxxxxxxxxxxxx": 186_420,
+    "SampLeTokenBonkxxxxxxxxxxxxxxxxxxxxxxxxxxx": 912_300,
+}
+
+
+def _sample_pool_by_address(pool_address: str) -> Optional[dict]:
+    return next((dict(p) for p in SAMPLE_POOLS if p["address"] == pool_address), None)
+
+
+def _sample_now_hour() -> datetime:
+    # Anchored to the current hour so two checks a few minutes apart see the
+    # same SAMPLE events/trades (no phantom "new" events between checks).
+    return datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+
+
+def get_sample_pool_state(pool_address: str) -> Optional[dict]:
+    pool = _sample_pool_by_address(pool_address)
+    if pool is None:
+        return None
+    return {"source": SAMPLE_SOURCE_TAG, "pool": pool}
+
+
+def get_sample_liquidity_events(pool_address: str) -> Optional[dict]:
+    pool = _sample_pool_by_address(pool_address)
+    if pool is None:
+        return None
+    rng = random.Random(f"{pool_address}:liquidity_events")
+    liquidity = pool.get("liquidity_usd") or 10_000.0
+    now = _sample_now_hour()
+    events = []
+    for i in range(6):
+        kind = "add" if rng.random() < 0.55 else "remove"
+        events.append({
+            "kind": kind,
+            "volume_usd": round(liquidity * rng.uniform(0.004, 0.04), 2),  # small: under every alert threshold
+            "time": (now - timedelta(hours=2 + i * 3.5)).isoformat(),
+            "tx_hash": None,
+        })
+    return {"source": SAMPLE_SOURCE_TAG, "events": events}
+
+
+def get_sample_token_trades(token_address: str) -> Optional[dict]:
+    pools = get_sample_pools_for_token(token_address)
+    if not pools:
+        return None
+    txns = pools[0].get("txns_24h") or {}
+    buys, sells = txns.get("buys") or 1, txns.get("sells") or 1
+    sell_ratio = sells / float(buys + sells)
+    rng = random.Random(f"{token_address}:trades")
+    now = _sample_now_hour()
+    trades = []
+    for i in range(SENTINEL_TRADES_LIMIT):
+        trades.append({
+            "kind": "sell" if rng.random() < sell_ratio else "buy",
+            "volume_usd": round(rng.uniform(40.0, 2_400.0), 2),
+            "time": (now - timedelta(minutes=3 * i + 1)).isoformat(),
+        })
+    return {"source": SAMPLE_SOURCE_TAG, "trades": trades}
+
+
+def get_sample_holders_chart(token_address: str) -> Optional[dict]:
+    latest = SAMPLE_HOLDER_COUNTS.get(token_address)
+    if latest is None:
+        return None
+    rng = random.Random(f"{token_address}:holders")
+    today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    counts = [latest]
+    for _ in range(6):
+        counts.append(int(counts[-1] / (1 + rng.uniform(0.0005, 0.006))))
+    counts.reverse()  # oldest first, ending exactly at `latest`
+    points = [{"t": (today - timedelta(days=6 - i)).isoformat(), "holders": c} for i, c in enumerate(counts)]
+    return {"source": SAMPLE_SOURCE_TAG, "points": points, "latest": points[-1]}
+
+
+def get_sample_token_price(addresses: list[str]) -> Optional[dict]:
+    prices = {}
+    for a in addresses:
+        token = SAMPLE_TOKENS.get(a)
+        if token is not None:
+            prices[a] = (token.get("price_usd") or {}).get("value")
+    if not prices:
+        return None
+    return {"source": SAMPLE_SOURCE_TAG, "prices": prices}
