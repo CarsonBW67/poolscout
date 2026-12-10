@@ -11,10 +11,13 @@ from __future__ import annotations
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 import asyncio
+import contextlib
+import contextvars
 import hashlib
 import json
 import math
 import os
+import random
 import re
 import time
 import weakref
@@ -5481,7 +5484,8 @@ async def api_trends_explain(payload: dict, request: Request):
         })
     facts = {"metric": metric, "range": rng, "mode": mode, "pools": facts_pools, "thin_liquidity_line_usd": 50000, "volume_pickup_line_pct": 50}
     try:
-        text, model = await asyncio.wait_for(_gemini_trends_explain(facts), timeout=20)  # FIX-4
+        with _gemini_budget(20):  # retries / fallback models stay inside the same 20s
+            text, model = await asyncio.wait_for(_gemini_trends_explain(facts), timeout=20)  # FIX-4
     except asyncio.TimeoutError:
         text, model = None, "timed out inside the request deadline"
     note = _verify_ai_text(text, facts) if text else (f"Gemini unavailable ({model})" if model else None)
@@ -5826,6 +5830,11 @@ def _thinking_config(model: str) -> dict:
     which makes every call - and every function-calling round - slow."""
     if model.startswith("gemini-3") or model == "gemini-flash-latest":
         return {"thinkingLevel": "low"}
+    if model.startswith("gemini-2.0"):
+        # 2.0 models have no thinking mode; sending thinkingConfig risks
+        # an HTTP 400, which now fails fast and would cut off the
+        # remaining fallback models.
+        return {}
     return {"thinkingBudget": 512}
 
 
@@ -5847,46 +5856,192 @@ async def _gemini_explain(facts: dict) -> tuple[str | None, str | None]:
     return await _gemini_generate(prompt)
 
 
-async def _gemini_generate(prompt: str) -> tuple[str | None, str | None]:
-    """Shared Gemini caller: tries the current free-tier Flash models in
-    order and returns (text, model) on success or (None, error) otherwise."""
+# ---------------------------------------------------------------------------
+# Gemini resilience (2026-12-10). Every Gemini call - Research Agent planning
+# rounds and explanation, Summary (incl. its Drivers paragraph), Trends, Share,
+# Sentinel briefing and Sentinel investigation - goes through _gemini_call():
+#   * transient failures (HTTP 429/500/502/503/504, network timeouts and
+#     connection errors) get ONE retry of the same model after a short
+#     jittered backoff, then fall through to the next model in the list;
+#   * HTTP 404 (model not offered to this key) and empty/unparseable replies
+#     move to the next model without a retry, as before;
+#   * HTTP 400/401/403 and any other 4xx fail fast: no retry, no cycling;
+#   * every attempt, backoff and fallback stays inside the caller's deadline
+#     (_gemini_budget), so resilience never turns into a platform timeout.
+# Resilience is for transport/availability only: grounding and wording
+# checks run at the call sites on whatever draft comes back, and a rejected
+# draft is never re-requested from another model.
+_GEMINI_MODELS = ("gemini-3-flash-preview", "gemini-3-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest")
+_GEMINI_TRANSIENT_STATUS = frozenset({429, 500, 502, 503, 504})
+_GEMINI_NEXT_MODEL_STATUS = frozenset({404})  # model not available to this account/key
+_GEMINI_CALL_CAP_S = 25.0        # per call, as before, when no tighter request budget is set
+_GEMINI_ATTEMPT_TIMEOUT_S = 20.0  # per HTTP attempt, as before (shortened to the time left)
+_GEMINI_BACKOFF_S = (1.0, 2.0)    # jittered pause before the one same-model retry
+_GEMINI_MIN_ATTEMPT_S = 4.0       # a retry / fallback attempt needs at least this long left
+_GEMINI_MIN_FIRST_S = 0.5         # the first attempt runs whenever the caller let it start
+_GEMINI_DEADLINE_MARGIN_S = 0.25  # finish (with a recorded error) just before the caller's wait_for fires
+
+# Request-scoped budget: {"deadline": monotonic, "prefer": model|None, "prefer_note": str|None}
+_GEMINI_SCOPE: contextvars.ContextVar = contextvars.ContextVar("taillens_gemini_scope", default=None)
+
+
+@contextlib.contextmanager
+def _gemini_budget(seconds: float):
+    """Bound every Gemini call made inside this block (including inside an
+    asyncio.wait_for task started here - tasks copy the context) to the
+    caller's own time budget. Inside one block, e.g. one function-calling
+    conversation, a fallback model that answered is kept for later rounds."""
+    token = _GEMINI_SCOPE.set({"deadline": time.monotonic() + max(0.0, float(seconds)), "prefer": None, "prefer_note": None})
+    try:
+        yield
+    finally:
+        _GEMINI_SCOPE.reset(token)
+
+
+def _gemini_model_order(scope: dict | None) -> list:
+    models = list(_GEMINI_MODELS)
+    prefer = (scope or {}).get("prefer")
+    if prefer in models:
+        models.remove(prefer)
+        models.insert(0, prefer)
+    return models
+
+
+def _gemini_classify_status(status: int) -> str:
+    if status in _GEMINI_TRANSIENT_STATUS or status >= 500:
+        return "transient"
+    if status in _GEMINI_NEXT_MODEL_STATUS:
+        return "next"
+    return "fatal"  # 400 invalid request, 401/403 key or permission, other client errors
+
+
+async def _gemini_attempt(client, model: str, build_body, extract, api_key: str, timeout: float) -> tuple:
+    """One HTTP attempt. Returns (kind, result, short_reason, error) where kind
+    is "ok", "transient", "next" or "fatal". Errors never echo the API key."""
+    def _redact(msg: str) -> str:
+        return msg.replace(api_key, "***")
+
+    try:
+        resp = await client.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            headers={"x-goog-api-key": api_key},
+            json=build_body(model),
+            timeout=timeout,
+        )
+    except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+        return "transient", None, type(exc).__name__, _redact("%s on %s: %s" % (type(exc).__name__, model, str(exc)[:120]))
+    except Exception as exc:  # noqa: BLE001 - recorded, then the next model is tried as before
+        return "next", None, type(exc).__name__, _redact("%s on %s: %s" % (type(exc).__name__, model, str(exc)[:120]))
+    if resp.status_code != 200:
+        err = _redact("HTTP %s on %s: %s" % (resp.status_code, model, resp.text[:200]))
+        return _gemini_classify_status(resp.status_code), None, "HTTP %s" % resp.status_code, err
+    try:
+        result = extract(resp.json())
+    except Exception as exc:  # noqa: BLE001 - e.g. a SAFETY candidate with no content
+        return "next", None, type(exc).__name__, _redact("%s on %s: %s" % (type(exc).__name__, model, str(exc)[:120]))
+    if not result:
+        return "next", None, "empty response", f"empty response from {model}"
+    return "ok", result, None, None
+
+
+async def _gemini_call(build_body, extract) -> tuple:
+    """The one shared Gemini transport path. ``build_body(model)`` returns the
+    generateContent JSON; ``extract(data)`` returns the useful part of a 200
+    reply or a falsy value. Returns (result, model_label, None) on success or
+    (None, None, error) otherwise. model_label is the bare model id when the
+    first attempt answered, and names the retry / fallback otherwise, e.g.
+    "gemini-2.5-flash-lite (fallback after HTTP 503 on gemini-3-flash-preview)"."""
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
-        return None, "GEMINI_API_KEY not set"
-    # Model availability differs per account (e.g. gemini-2.5-flash is closed
-    # to new users), so try the current free-tier Flash models in order.
-    models = ["gemini-3-flash-preview", "gemini-3-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest"]
+        return None, None, "GEMINI_API_KEY not set"
+    scope = _GEMINI_SCOPE.get()
+    deadline = time.monotonic() + _GEMINI_CALL_CAP_S
+    if scope and scope.get("deadline") is not None:
+        deadline = min(deadline, scope["deadline"] - _GEMINI_DEADLINE_MARGIN_S)
+    models = _gemini_model_order(scope)
+    failed: list = []  # (model, short reason) per model given up on
     last_err = "no model attempted"
-    deadline = time.monotonic() + 25
+    skipped: list = []  # what the deadline cut short, appended to the final error
+    first = True
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with httpx.AsyncClient(timeout=_GEMINI_ATTEMPT_TIMEOUT_S) as client:
             for model in models:
-                if time.monotonic() > deadline:
-                    break
-                try:
-                    resp = await client.post(
-                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                        headers={"x-goog-api-key": api_key},
-                        json={
-                            "contents": [{"parts": [{"text": prompt}]}],
-                            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": _thinking_config(model)},
-                        },
+                retry_reason = None
+                out_of_time = False
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining < (_GEMINI_MIN_FIRST_S if first else _GEMINI_MIN_ATTEMPT_S):
+                        out_of_time = True
+                        if not first:
+                            skipped.append("remaining models skipped")
+                        break
+                    first = False
+                    kind, result, short, err = await _gemini_attempt(
+                        client, model, build_body, extract, api_key, min(_GEMINI_ATTEMPT_TIMEOUT_S, remaining)
                     )
-                    if resp.status_code != 200:
-                        last_err = ("HTTP %s on %s: %s" % (resp.status_code, model, resp.text[:200])).replace(api_key, "***")
-                        continue
-                    data = resp.json()
-                    parts = data["candidates"][0]["content"]["parts"]
-                    text = "".join(part.get("text", "") for part in parts).strip()
-                    if text:
-                        return text, model
-                    last_err = f"empty response from {model}"
-                except Exception as exc:
-                    last_err = ("%s on %s: %s" % (type(exc).__name__, model, str(exc)[:120])).replace(api_key, "***")
-                    continue
-        return None, last_err
-    except Exception as exc:
-        return None, ("%s: %s" % (type(exc).__name__, str(exc)[:120])).replace(api_key, "***")
+                    if kind == "ok":
+                        return result, _gemini_label(model, retry_reason, failed, scope), None
+                    last_err = err
+                    if kind == "fatal":
+                        return None, None, last_err  # fail fast: no retry, no model cycling
+                    if kind == "transient" and retry_reason is None:
+                        pause = random.uniform(*_GEMINI_BACKOFF_S)
+                        if deadline - time.monotonic() - pause >= _GEMINI_MIN_ATTEMPT_S:
+                            retry_reason = short
+                            await asyncio.sleep(pause)
+                            continue
+                        if "retry skipped" not in skipped:
+                            skipped.append("retry skipped")
+                    failed.append((model, short))
+                    break
+                if out_of_time:
+                    break
+        if skipped and failed:
+            last_err = f"{last_err} ({' and '.join(skipped)} to stay inside the request deadline)"
+        return None, None, last_err
+    except Exception as exc:  # noqa: BLE001
+        return None, None, ("%s: %s" % (type(exc).__name__, str(exc)[:120])).replace(api_key, "***")
+
+
+def _gemini_label(model: str, retry_reason: str | None, failed: list, scope: dict | None) -> str:
+    """Name the model that actually answered and, when it was not the first
+    attempt, why. A fallback model is kept for the rest of the scope."""
+    notes = []
+    if failed:
+        notes.append("fallback after " + ", ".join(f"{why} on {m}" for m, why in failed))
+    if retry_reason:
+        notes.append(f"retry after {retry_reason}")
+    if scope is not None:
+        if failed:
+            scope["prefer"], scope["prefer_note"] = model, notes[0]
+        elif scope.get("prefer") == model and scope.get("prefer_note") and not notes:
+            notes.append(scope["prefer_note"] + " earlier in this request")
+    return f"{model} ({'; '.join(notes)})" if notes else model
+
+
+def _gemini_extract_text(data: dict):
+    parts = data["candidates"][0]["content"]["parts"]
+    return "".join(part.get("text", "") for part in parts).strip()
+
+
+def _gemini_extract_content(data: dict):
+    content = data["candidates"][0]["content"]
+    if not isinstance(content, dict) or not content.get("parts"):
+        return None
+    return content
+
+
+async def _gemini_generate(prompt: str) -> tuple[str | None, str | None]:
+    """Plain-text Gemini call via the shared resilient path. Returns
+    (text, model_label) on success or (None, error) otherwise."""
+    def _body(model: str) -> dict:
+        return {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": _thinking_config(model)},
+        }
+
+    text, label, err = await _gemini_call(_body, _gemini_extract_text)
+    return (text, label) if text else (None, err)
 
 
 @app.post("/api/agent")
@@ -6244,7 +6399,8 @@ async def _agent_pipeline(ctx: dict) -> JSONResponse:
         # fully collected is never cut down to a "partial" one.
         budget = (ctx["deadline"] - time.monotonic() - 2) if ctx.get("deadline") else 25.0
         try:
-            text, gemini_err = await asyncio.wait_for(_gemini_explain(facts), timeout=max(1.0, budget))
+            with _gemini_budget(max(1.0, budget)):
+                text, gemini_err = await asyncio.wait_for(_gemini_explain(facts), timeout=max(1.0, budget))
         except asyncio.TimeoutError:
             text, gemini_err = None, "timed out inside the request deadline"
     if text:
@@ -6298,44 +6454,17 @@ _FC_TOOLS = [
 
 async def _gemini_fc_call(contents: list, tools: list | None = None):
     """One Gemini generateContent round with function declarations
-    (the Research Agent's tools unless ``tools`` is given).
-    Returns (content, model, None) or (None, None, error)."""
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
-        return None, None, "GEMINI_API_KEY not set"
-    models = ["gemini-3-flash-preview", "gemini-3-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest"]
-    last_err = "no model attempted"
-    deadline = time.monotonic() + 25
-    try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            for model in models:
-                if time.monotonic() > deadline:
-                    break
-                try:
-                    resp = await client.post(
-                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                        headers={"x-goog-api-key": api_key},
-                        json={
-                            "contents": contents,
-                            "tools": [{"functionDeclarations": tools or _FC_TOOLS}],
-                            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": _thinking_config(model)},
-                        },
-                    )
-                    if resp.status_code != 200:
-                        last_err = ("HTTP %s on %s: %s" % (resp.status_code, model, resp.text[:200])).replace(api_key, "***")
-                        continue
-                    data = resp.json()
-                    content = data["candidates"][0]["content"]
-                    if not isinstance(content, dict) or not content.get("parts"):
-                        last_err = f"empty response from {model}"
-                        continue
-                    return content, model, None
-                except Exception as exc:
-                    last_err = ("%s on %s: %s" % (type(exc).__name__, model, str(exc)[:120])).replace(api_key, "***")
-                    continue
-        return None, None, last_err
-    except Exception as exc:
-        return None, None, ("%s: %s" % (type(exc).__name__, str(exc)[:120])).replace(api_key, "***")
+    (the Research Agent's tools unless ``tools`` is given), via the shared
+    resilient path. Returns (content, model_label, None) or (None, None, error)."""
+    def _body(model: str) -> dict:
+        return {
+            "contents": contents,
+            "tools": [{"functionDeclarations": tools or _FC_TOOLS}],
+            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 3000, "thinkingConfig": _thinking_config(model)},
+        }
+
+    content, label, err = await _gemini_call(_body, _gemini_extract_content)
+    return (content, label, None) if content else (None, None, err)
 
 
 async def _agent_fc(ctx: dict) -> JSONResponse:
@@ -6496,7 +6625,10 @@ async def _run_agent(payload: dict) -> JSONResponse:
     fc_error = None
     if os.environ.get("GEMINI_API_KEY"):
         try:
-            return await asyncio.wait_for(_agent_fc(ctx), timeout=min(_AGENT_FC_BUDGET_S, _AGENT_DEADLINE_S))
+            # every planning round's retries / fallback models share the FC budget,
+            # and a fallback model that answered keeps the rest of the conversation
+            with _gemini_budget(min(_AGENT_FC_BUDGET_S, _AGENT_DEADLINE_S)):
+                return await asyncio.wait_for(_agent_fc(ctx), timeout=min(_AGENT_FC_BUDGET_S, _AGENT_DEADLINE_S))
         except _AgentNotFound:
             return not_found
         except _AgentUpstream as exc:  # FIX-2: rate limit / outage, not "not found"
@@ -7776,7 +7908,9 @@ async def api_summary(payload: dict, request: Request):
         agent_mode = "function-calling"
         ctx["steps"].append({"tool": "agent_planning (Gemini function calling)", "status": "ok", "detail": "The model picks which price moves to investigate and which evidence to fetch; Python fetches and formats every figure"})
         try:
-            text = await asyncio.wait_for(_summary_fc(pack, ctx), timeout=max(5.0, deadline - time.monotonic() - 10))
+            fc_budget = max(5.0, deadline - time.monotonic() - 10)
+            with _gemini_budget(fc_budget):
+                text = await asyncio.wait_for(_summary_fc(pack, ctx), timeout=fc_budget)
         except (asyncio.TimeoutError, _FCUnavailable) as exc:
             agent_mode = "pipeline"
             _summary_drop_unfetched(ctx)  # FIX-7
@@ -7791,7 +7925,8 @@ async def api_summary(payload: dict, request: Request):
             note = "Gemini skipped to stay inside the request deadline"
         else:
             try:  # FIX-3c: bounded by the time actually left
-                text, model_or_err = await asyncio.wait_for(_gemini_summary(facts), timeout=remaining)
+                with _gemini_budget(remaining):
+                    text, model_or_err = await asyncio.wait_for(_gemini_summary(facts), timeout=remaining)
             except asyncio.TimeoutError:
                 text, model_or_err = None, "timed out inside the request deadline"
             if text is None:
@@ -8601,7 +8736,8 @@ async def api_sentinel_explain(payload: dict, request: Request):
         note = "AI rate limit reached - rule-based alert shown"
     else:
         try:
-            text, model = await asyncio.wait_for(_gemini_sentinel_briefing(facts), timeout=20)
+            with _gemini_budget(20):
+                text, model = await asyncio.wait_for(_gemini_sentinel_briefing(facts), timeout=20)
         except asyncio.TimeoutError:
             text, model = None, "timed out inside the request deadline"
         if text:
@@ -9006,7 +9142,8 @@ async def _sentinel_investigation(address: str, token: dict, alert_mode: str, ev
             note = "Gemini skipped to respect the investigation time budget"
         else:
             try:
-                text, model = await asyncio.wait_for(_gemini_investigation(facts), timeout=min(20.0, budget))
+                with _gemini_budget(min(20.0, budget)):
+                    text, model = await asyncio.wait_for(_gemini_investigation(facts), timeout=min(20.0, budget))
             except asyncio.TimeoutError:
                 text, model = None, "timed out inside the request deadline"
             if text:
