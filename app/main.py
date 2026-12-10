@@ -1048,6 +1048,13 @@ tr.flash td { animation: v3RowFlash 1.6s ease; }
 #summary-topn-group { margin-left: 0; align-items: center; }
 #summary-topn-group input { width: 92px; padding: 6px 12px; border-radius: 999px; font-size: 12px; }
 #summary-topn-group input.on { outline: 2px solid var(--gold); }
+/* v6: Summary depth - basis line (pool count, end of feed, loading, retry note).
+   Design invariant: no blue focus/press ring - keyboard focus on the custom box is the grey ring. */
+#summary-topn-group input:focus { outline: none; }
+#summary-topn-group input:focus-visible { outline: 2px solid rgba(107, 114, 128, 0.65); outline-offset: 2px; }
+.summary-basis { min-height: 18px; margin: 0 2px 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; }
+.summary-basis .sb-end, .summary-basis .sb-loading { font-weight: 700; color: var(--muted); }
+.summary-basis .sb-note { font-weight: 700; color: var(--red-ink); }
 .summary-pool-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-wrap: wrap; align-content: flex-start; }
 .summary-table { table-layout: fixed; }
 .summary-table td { overflow-wrap: anywhere; }
@@ -1109,7 +1116,7 @@ body.no-scroll { overflow: hidden; }
   .import-status { display: none; }
   .edge-dock { right: 8px; bottom: 10px; gap: 8px; }
   .edge-btn { width: 42px; height: 42px; }
-  .summary-mode-panel { height: 196px; }
+  .summary-mode-panel { height: 236px; }  /* v6: room for the Top 100/150/200 presets */
 }
 @media (max-width: 560px) {
   .import-bar { padding: 8px 12px 0; }
@@ -1390,6 +1397,7 @@ nav.tabs button.active .sentinel-tab-badge { background: #fff8f6; color: var(--r
 <div class="filter-group src-switch" data-page="summary" role="group" aria-label="Coin source"><button class="active" type="button" onclick="setSource('summary','all',this)">All</button><button type="button" onclick="setSource('summary','imported',this)">Imported</button><button type="button" onclick="setSource('summary','liked',this)">Liked</button></div>
 <div class="active-filters"></div>
 </div>
+<div class="summary-basis" id="summary-basis" aria-live="polite"></div>
 <div class="table-wrap summary-table-wrap" id="summary-stats">
 <table class="summary-table">
 <colgroup><col style="width:22%"><col style="width:9%"><col style="width:8%"><col style="width:10%"><col style="width:10%"><col style="width:7%"><col style="width:16%"><col style="width:9%"><col style="width:9%"></colgroup>
@@ -3655,7 +3663,11 @@ let summaryTopN = 10;
 let summaryReq = 0;
 let lastSummaryPack = null;
 const SUMMARY_MAX_PICKS = 50;
-const SUMMARY_TOP_PRESETS = [10, 20, 50];
+// v6: Top outstanding grows past 50 in the Scout feed's blocks of 50, up to 200
+const SUMMARY_DEPTH_BLOCK = 50;
+const SUMMARY_MAX_DEPTH = 200;
+const SUMMARY_TOP_PRESETS = [10, 20, 50, 100, 150, 200];
+const summaryDepthState = { loading: false, error: '' };
 
 function initSummary() {
 renderSummaryTopN();
@@ -3678,12 +3690,25 @@ const el = document.getElementById('summary-topn-group');
 if (!el) return;
 const custom = SUMMARY_TOP_PRESETS.indexOf(summaryTopN) < 0;
 el.innerHTML = SUMMARY_TOP_PRESETS.map(n => '<button type="button" class="' + (n === summaryTopN ? 'active' : '') + '" onclick="setSummaryTopN(' + n + ')">Top ' + n + '</button>').join('') +
-'<input type="number" min="1" max="' + SUMMARY_MAX_PICKS + '" inputmode="numeric" placeholder="Custom" aria-label="Custom number of coins" class="' + (custom ? 'on' : '') + '" value="' + (custom ? summaryTopN : '') + '" onchange="setSummaryTopN(this.value)">';
+'<input type="number" min="1" max="' + SUMMARY_MAX_DEPTH + '" inputmode="numeric" placeholder="Custom" aria-label="Custom number of coins (up to ' + SUMMARY_MAX_DEPTH + ')" class="' + (custom ? 'on' : '') + '" value="' + (custom ? summaryTopN : '') + '" onchange="setSummaryTopN(this.value)">';
+}
+function summaryDepth(raw) {
+// v6: same rule as the server - 1..50 as typed; above 50 rounds UP to the next block of 50, clamped at 200
+const n = parseInt(raw, 10);
+if (!(n > 0)) return 0;
+if (n <= SUMMARY_DEPTH_BLOCK) return n;
+return Math.min(SUMMARY_MAX_DEPTH, Math.ceil(n / SUMMARY_DEPTH_BLOCK) * SUMMARY_DEPTH_BLOCK);
+}
+function summaryLoadedDepth() {
+const p = lastSummaryPack;
+return p && p.selection !== 'custom' ? (Number(p.top_n) || 0) : 0;
 }
 function setSummaryTopN(raw) {
-const n = Math.max(1, Math.min(SUMMARY_MAX_PICKS, parseInt(raw, 10) || 0));
-if (!(parseInt(raw, 10) > 0) || n === summaryTopN) { renderSummaryTopN(); return; }
+const n = summaryDepth(raw);
+// v6: re-selecting the same depth after a failed fetch retries it
+if (!n || (n === summaryTopN && !summaryDepthState.error)) { renderSummaryTopN(); return; }
 summaryTopN = n;
+summaryDepthState.error = '';
 renderSummaryTopN();
 markSummaryStale();
 pageState.summary.page = 1;
@@ -3740,8 +3765,34 @@ return '<span class="' + cls + '">' + arrow + ' ' + escHtml(t.display || '') + '
 }
 function renderSummaryStats(pack) {
 lastSummaryPack = pack;
+summaryDepthState.error = '';
 document.getElementById('summary-notes').textContent = (pack && pack.notes || []).join(NL);
 renderSummaryRows();
+renderSummaryBasis();
+}
+function renderSummaryBasis() {
+// v6: what the summary on screen is based on, plus end-of-feed / loading / retry notes
+const el = document.getElementById('summary-basis');
+if (!el) return;
+const pack = lastSummaryPack;
+let h = '';
+if (pack && pack.selection === 'custom') {
+const k = (pack.coins || []).length;
+h += '<span class="muted">Based on your ' + k + ' pick' + (k === 1 ? '' : 's') + (pack.mode === 'sample' ? ' (SAMPLE data)' : '') + '</span>';
+} else if (pack) {
+const n = Number(pack.feed_size) || 0;
+h += '<span class="muted">Based on ' + n + ' pool' + (n === 1 ? '' : 's') + (pack.mode === 'sample' ? ' (SAMPLE data)' : '') + '</span>';
+if (pack.exhausted) h += '<span class="sb-end">End of available pools</span>';
+}
+if (summaryDepthState.loading) h += '<span class="sb-loading">Loading Top ' + summaryTopN + '…</span>';
+else if (summaryDepthState.error) h += '<span class="sb-note" role="status">' + escHtml(summaryDepthState.error) + '</span>';
+el.innerHTML = h;
+}
+function summaryDepthFailed(want) {
+// v6: the current summary stays on screen; the selector goes back to what is shown
+const shown = summaryLoadedDepth();
+if (want && shown && want !== shown) { summaryTopN = shown; renderSummaryTopN(); }
+summaryDepthState.error = want ? 'Could not load the Top ' + want + ' summary — select it again to retry.' : 'Could not refresh the summary — try again.';
 }
 function renderSummaryRows() {
 const body = document.getElementById('summary-body');
@@ -3796,17 +3847,31 @@ async function loadSummaryStats() {
 const status = document.getElementById('summary-status');
 const wrap = document.getElementById('summary-stats');
 const req = ++summaryReq;
+// v6: a deeper Top N grows the feed first - say so; the current rows stay until the new pack lands
+const want = summaryMode === 'custom' ? 0 : summaryTopN;
+const deeper = want > SUMMARY_DEPTH_BLOCK && want > summaryLoadedDepth();
 try {
-status.textContent = 'Computing stats…';
+status.textContent = deeper ? 'Loading Top ' + want + ' — ranking over ' + want + ' pools…' : 'Computing stats…';
 wrap.classList.add('is-loading');
+wrap.setAttribute('aria-busy', 'true');
+summaryDepthState.loading = deeper;
+renderSummaryBasis();
 const data = await summaryFetch(false);
 if (req !== summaryReq || !data) return;
 summaryStatsLoaded = true;
 renderSummaryStats(data.stats);
 } catch (err) {
-if (req === summaryReq) status.textContent = 'Summary stats failed: ' + err.message;
+if (req === summaryReq) {
+status.textContent = 'Summary stats failed: ' + err.message;
+summaryDepthFailed(want);
+}
 } finally {
-if (req === summaryReq) wrap.classList.remove('is-loading');
+if (req === summaryReq) {
+wrap.classList.remove('is-loading');
+wrap.removeAttribute('aria-busy');
+summaryDepthState.loading = false;
+renderSummaryBasis();
+}
 }
 }
 function evidenceLines(it) {
@@ -3878,6 +3943,13 @@ markdown: summaryMarkdown(pack, s)
 if (req === summaryReq) status.textContent = 'Summary failed: ' + err.message;
 } finally {
 btn.disabled = false;
+if (req === summaryReq) {
+// v6: this request superseded any in-flight stats load - clear its loading state
+const wrap = document.getElementById('summary-stats');
+if (wrap) { wrap.classList.remove('is-loading'); wrap.removeAttribute('aria-busy'); }
+summaryDepthState.loading = false;
+renderSummaryBasis();
+}
 }
 }
 
@@ -6077,6 +6149,7 @@ import statistics
 from datetime import datetime, timezone
 
 SUMMARY_MAX_COINS = 50  # v3: server cap for Top N and for custom picks
+SUMMARY_MAX_DEPTH = FEED_MAX_POOLS  # v6: Top N above 50 grows the ranked feed in FEED_BLOCK_SIZE blocks, up to 200 (custom picks stay capped at SUMMARY_MAX_COINS)
 SUMMARY_DEFAULT_TOP = 10
 SUMMARY_TREND_FETCH_MAX = 10  # OHLCV trends are fetched for the first 10 coins only (rate-limit budget, same as v2)
 SUMMARY_EXPLAIN_MAX = 3  # coins the AI may investigate for "why did the price move"
@@ -6627,13 +6700,29 @@ def _summary_aggregate(coins: list[dict]) -> tuple[dict, dict, dict, list[dict]]
 
 
 async def _summary_stats_pack(selection: str, addresses: list[str], snapshots, started: float, top_n: int = SUMMARY_DEFAULT_TOP) -> dict:
-    feed, mode = await _summary_feed()
+    # v6: depth <= 50 (and custom picks) rank over the default 50-pool feed
+    # exactly as before (_scout_feed(50) delegates to _summary_feed()); a
+    # deeper Top N ranks over the Scout feed grown to that block
+    # (100/150/200), through the same per-limit feed cache + page cache the
+    # Scout tab uses - no second fetching path.
+    feed_target = _summary_feed_target(selection, top_n)
+    deep = feed_target > FEED_TARGET_POOLS
+    cache_key = _summary_cache_key(selection, top_n, addresses, snapshots)
+    if deep:
+        # v6: stats cache first, so repeating a depth inside the TTL never
+        # asks CoinGecko again (the feed cache's TTL is the shorter one).
+        hit = _SUMMARY_STATS_CACHE.get(cache_key)
+        if hit and time.monotonic() - hit[0] < _SUMMARY_CACHE_TTL:
+            return dict(hit[1], cached=True)
+    feed, mode, exhausted = await _scout_feed(feed_target)
+    if deep:
+        feed = [dict(p) for p in feed]  # v6: never mutate the cached Scout feed rows
     sem = asyncio.Semaphore(_SUMMARY_OHLCV_CONCURRENCY)
     deadline = started + _SUMMARY_STATS_BUDGET
-    cache_key = _summary_cache_key(selection, top_n, addresses, snapshots)
-    hit = _SUMMARY_STATS_CACHE.get(cache_key)
-    if hit and time.monotonic() - hit[0] < _SUMMARY_CACHE_TTL:
-        return dict(hit[1], cached=True)
+    if not deep:
+        hit = _SUMMARY_STATS_CACHE.get(cache_key)
+        if hit and time.monotonic() - hit[0] < _SUMMARY_CACHE_TTL:
+            return dict(hit[1], cached=True)
 
     if selection == "custom":
         picked, skipped = await _summary_resolve_custom(addresses, snapshots, feed, mode)
@@ -6641,7 +6730,9 @@ async def _summary_stats_pack(selection: str, addresses: list[str], snapshots, s
         # Ranking needs a 24h change per pool. Live pools carry CoinGecko's
         # price_change_percentage.h24; when no pool has one (sample mode),
         # derive it from 24H candles instead (cheap and deterministic there).
-        if feed and all(p.get("price_change_24h_pct") is None for p in feed):
+        # v6: never for a deep LIVE feed - that would be up to 200 OHLCV calls.
+        derive_change = not deep or mode != "live"
+        if feed and derive_change and all(p.get("price_change_24h_pct") is None for p in feed):
             results = await asyncio.gather(
                 *(_summary_candles(p["address"], "24H", mode, sem, deadline) for p in feed)
             )
@@ -6686,12 +6777,23 @@ async def _summary_stats_pack(selection: str, addresses: list[str], snapshots, s
         notes.append(f"OHLCV trends are loaded for the first {SUMMARY_TREND_FETCH_MAX} coins only (CoinGecko rate-limit budget); the rest show 'not loaded'.")
     if mode == "sample":
         notes.append("SAMPLE data - CoinGecko was unreachable, so built-in sample pools and synthetic OHLCV are shown.")
+    if deep:
+        notes.append(f"Ranked over {len(feed)} pools: the Scout feed grown in blocks of {FEED_BLOCK_SIZE} to the {feed_target}-pool block.")
+        if exhausted:
+            notes.append(
+                f"End of available pools: the built-in SAMPLE set has only {len(feed)} pools." if mode == "sample"
+                else f"End of available pools: CoinGecko's new and trending pool sources ran out at {len(feed)} pools, below the {feed_target}-pool block."
+            )
+        if selection == "auto" and mode == "live" and feed and all(p.get("price_change_24h_pct") is None for p in feed):
+            notes.append("No pool in this feed carries a 24h price change, so the gainer/decliner rankings are empty (not derived from OHLCV for feeds above 50 pools - rate-limit budget).")
 
     pack = {
         "selection": selection,
         "top_n": top_n,
         "mode": mode,
-        "feed_size": len(feed),
+        "feed_size": len(feed),  # v6: the effective pool count the rankings were computed over
+        "feed_target": feed_target,  # v6: the feed block requested (50/100/150/200), as in /api/scout
+        "exhausted": bool(exhausted),  # v6: sources ran dry below feed_target, as in /api/scout
         "flat_band_pct": SUMMARY_FLAT_BAND_PCT,
         "trend_ranges": list(SUMMARY_TREND_RANGES),
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -7249,9 +7351,11 @@ async def api_summary(payload: dict, request: Request):
     selection = payload.get("selection") or "auto"
     if selection not in ("auto", "custom"):
         return JSONResponse({"error": "selection must be 'auto' or 'custom'."}, status_code=400)
-    top_n = _summary_top_n(payload.get("top_n"))
+    # v6: Top outstanding grows past 50 in feed blocks; custom picks unchanged
+    top_n = _summary_depth(payload.get("top_n")) if selection == "auto" else _summary_top_n(payload.get("top_n"))
     if top_n is None:
-        return JSONResponse({"error": f"top_n must be a whole number between 1 and {SUMMARY_MAX_COINS}."}, status_code=400)
+        cap = SUMMARY_MAX_DEPTH if selection == "auto" else SUMMARY_MAX_COINS
+        return JSONResponse({"error": f"top_n must be a whole number between 1 and {cap}."}, status_code=400)
     addresses: list[str] = []
     if selection == "custom":
         raw_addresses = payload.get("addresses")
@@ -7363,6 +7467,27 @@ def _summary_top_n(raw) -> int | None:
     except (TypeError, ValueError):
         return None
     return max(1, min(SUMMARY_MAX_COINS, n))
+
+
+def _summary_depth(raw) -> int | None:
+    """v6: the Summary depth (Top N) for selection='auto'. Same validation as
+    _summary_top_n (None = invalid -> 400); 1..50 behave exactly as before,
+    a value above 50 rounds UP to the next Scout feed block (100/150/200)
+    and clamps at SUMMARY_MAX_DEPTH - the same rule as /api/scout?limit=."""
+    top_n = _summary_top_n(raw)
+    if top_n is None or top_n < SUMMARY_MAX_COINS:
+        return top_n
+    n = int(raw) if isinstance(raw, (int, float)) else int(str(raw).strip())
+    return _scout_limit(n) if n > FEED_TARGET_POOLS else top_n
+
+
+def _summary_feed_target(selection: str, top_n: int) -> int:
+    """v6: how many feed pools the Summary ranks over. Custom picks and any
+    depth <= 50 use the default 50-pool feed; a deeper Top N (already a
+    block, from _summary_depth) uses the Scout feed of that size."""
+    if selection != "auto" or top_n <= FEED_TARGET_POOLS:
+        return FEED_TARGET_POOLS
+    return _scout_limit(top_n)
 
 # ---------------------------------------------------------------------------
 # v4 SENTINEL - watchlist monitoring. One check pass per watched token reads
