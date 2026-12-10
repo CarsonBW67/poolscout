@@ -53,7 +53,14 @@ ENDPOINTS = {
 # v3: the Scout feed targets this many pools after merging + de-duplicating
 # new_pools and trending_pools pages (20 pools per CoinGecko page).
 FEED_TARGET_POOLS = 50
-FEED_MAX_PAGES_PER_SOURCE = 3
+# v5: the Scout tab can grow its feed on demand in blocks of FEED_BLOCK_SIZE
+# (50 -> 100 -> 150 -> 200) up to FEED_MAX_POOLS loaded pools. The page
+# budget per source scales with the target (see feed_page_budget) and is
+# hard-capped at FEED_MAX_PAGES_PER_SOURCE.
+FEED_POOLS_PER_PAGE = 20
+FEED_BLOCK_SIZE = 50
+FEED_MAX_POOLS = 200
+FEED_MAX_PAGES_PER_SOURCE = 10
 
 
 REQUEST_TIMEOUT_SECONDS = 10.0
@@ -246,35 +253,71 @@ async def _pool_page(key: str, page: int) -> list[dict]:
     return [_normalize_pool(item, ENDPOINTS[key]) for item in (payload.get("data", []) or [])]
 
 
-async def fetch_pools_live(target: int = FEED_TARGET_POOLS) -> list[dict]:
+def feed_page_budget(target: int) -> int:
+    """v5: pages to request per source for a feed of ``target`` pools:
+    ceil(target / 20) + 1, hard-capped at FEED_MAX_PAGES_PER_SOURCE
+    (50 -> 4, 100 -> 6, 150 -> 9, 200 -> 10)."""
+    target = max(1, int(target))
+    return min(FEED_MAX_PAGES_PER_SOURCE, -(-target // FEED_POOLS_PER_PAGE) + 1)
+
+
+async def fetch_pools_feed_live(target: int = FEED_TARGET_POOLS, page_fetcher=None) -> tuple[list[dict], bool]:
     """Fetch + merge new_pools and trending_pools from CoinGecko, normalized,
-    until ``target`` unique pools are collected (v3: 50 by default). Pages
-    are requested in parallel rounds; a failed trending page is tolerated,
-    and new_pools page 1 must succeed for a live response."""
+    until ``target`` unique pools are collected. Returns (pools, exhausted).
+
+    Pages are requested in parallel rounds: round 1 asks for enough pages of
+    each source to cover the target (2 pages each for the default 50), later
+    rounds one more page of each source still serving rows, up to
+    feed_page_budget(target) pages per source. A failed trending page (or a
+    failed later new_pools page) is tolerated; new_pools page 1 must succeed
+    for a live response. Fetching stops early when the target is reached,
+    when a round adds no new unique pools, or when both sources are out of
+    pages. ``exhausted`` is True only when fewer than ``target`` unique pools
+    were merged because BOTH sources ran out of pages (an empty or short
+    page) - never because of a failed request or the page budget.
+    ``page_fetcher(key, page)`` defaults to _pool_page (looked up at call time
+    so tests can patch it); main.py passes a short-lived page cache."""
+    fetch_page = page_fetcher or _pool_page
+    budget = feed_page_budget(target)
+    first_round = min(budget, max(2, -(-target // (2 * FEED_POOLS_PER_PAGE))))
     new_pages: list[list[dict]] = []
     trending_pages: list[list[dict]] = []
+    done = {"new_pools": False, "trending_pools": False}
+    unique = 0
     page = 1
-    while page <= FEED_MAX_PAGES_PER_SOURCE:
-        # Round 1 asks for 2 pages of each source (up to 80 rows), later
-        # rounds one more page of each, until the target is reached.
-        pages = [page, page + 1] if page == 1 else [page]
-        jobs = [_pool_page("new_pools", p) for p in pages] + [_pool_page("trending_pools", p) for p in pages]
-        results = await asyncio.gather(*jobs, return_exceptions=True)
-        half = len(pages)
-        for idx, res in enumerate(results):
+    while page <= budget:
+        pages = list(range(1, first_round + 1)) if page == 1 else [page]
+        jobs = [(key, p) for key in ("new_pools", "trending_pools") if not done[key] for p in pages]
+        results = await asyncio.gather(*(fetch_page(key, p) for key, p in jobs), return_exceptions=True)
+        for (key, p), res in zip(jobs, results):
             if isinstance(res, Exception):
-                if idx == 0 and page == 1:
+                if key == "new_pools" and p == 1:
                     raise res if isinstance(res, CoinGeckoError) else CoinGeckoError(str(res))
                 continue
-            (new_pages if idx < half else trending_pages).append(res)
+            (new_pages if key == "new_pools" else trending_pages).append(res)
+            if len(res) < FEED_POOLS_PER_PAGE:
+                done[key] = True  # an empty or short page is the source's last page
         page += len(pages)
-        if len(merge_pool_pages(new_pages, trending_pages, target)) >= target:
+        merged = len(merge_pool_pages(new_pages, trending_pages, target))
+        if merged >= target:
             break
-        if all(isinstance(r, Exception) or not r for r in results):
-            break  # sources exhausted
+        if merged <= unique:
+            break  # this round added nothing new
+        unique = merged
+        if all(done.values()):
+            break  # both sources exhausted
     pools = merge_pool_pages(new_pages, trending_pages, target)
     if not pools:
         raise CoinGeckoError("CoinGecko returned no pools for solana new_pools/trending_pools")
+    return pools, len(pools) < target and all(done.values())
+
+
+async def fetch_pools_live(target: int = FEED_TARGET_POOLS) -> list[dict]:
+    """Fetch + merge new_pools and trending_pools from CoinGecko, normalized,
+    until ``target`` unique pools are collected (v3: 50 by default). See
+    fetch_pools_feed_live for the paging rules; this wrapper drops the
+    ``exhausted`` flag for callers that only need the pools."""
+    pools, _exhausted = await fetch_pools_feed_live(target)
     return pools
 
 

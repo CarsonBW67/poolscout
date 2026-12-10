@@ -23,7 +23,10 @@ import httpx
 
 from app.solana import SolanaRPCError, fetch_mint_info_rpc
 
+import app.coingecko as _cg
 from app.coingecko import (
+    FEED_BLOCK_SIZE,
+    FEED_MAX_POOLS,
     FEED_TARGET_POOLS,
     RANGE_PARAMS,
     CoinGeckoError,
@@ -31,6 +34,7 @@ from app.coingecko import (
     fetch_onchain_categories_live,
     fetch_token_move_context_live,
     fetch_pool_ohlcv_live,
+    fetch_pools_feed_live,
     fetch_pools_live,
     fetch_token_diligence_live,
     fetch_top_holders_live,
@@ -1005,6 +1009,11 @@ html { scrollbar-gutter: stable; }
 .pg-btn.on { background: var(--red); border-color: var(--red); color: #fff; }
 .pg-btn:disabled { opacity: 0.4; cursor: default; }
 .pg-size input { width: 76px; height: 32px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); background: rgba(255,255,255,0.6); font-size: 12px; }
+/* v5: Scout feed growth line (loaded count, loading, end-of-feed, retry note) */
+.pg-feed { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.pg-feed-end { font-size: 12px; font-weight: 700; color: var(--muted); }
+.pg-feed-note { font-size: 12px; font-weight: 700; color: var(--red-ink); }
+.pager[aria-busy="true"] .pg-feed-loading { font-weight: 700; }
 .sub { font-size: 11px; margin-top: 2px; }
 .chg-up { color: var(--worth); font-weight: 700; }
 .chg-down { color: var(--avoid); font-weight: 700; }
@@ -1699,6 +1708,72 @@ let scoutSearchQuery = '';
 const sourceFilter = { scout: 'all', trends: 'all', share: 'all', summary: 'all' };
 const pageState = { scout: { page: 1, size: 25 }, summary: { page: 1, size: 10 } };
 const PAGE_SIZE_PRESETS = [10, 25, 50, 100];
+// v5: Scout feed growth. scoutData stays the base 50-pool feed (+ imports)
+// that Trends / Share / Summary read; pools loaded beyond it on demand live
+// only in scoutFeedPools and are shown on the Scout tab alone.
+const SCOUT_FEED_BLOCK = 50;
+const SCOUT_FEED_MAX = 200;
+let scoutFeedPools = null;
+const scoutFeed = { loaded: 0, target: SCOUT_FEED_BLOCK, exhausted: false, loading: false, error: '', mode: '', gen: 0 };
+function scoutViewPools() {
+if (!scoutFeedPools) return scoutData;
+const list = scoutFeedPools.slice();
+scoutData.forEach(p => { if (p.imported && !list.some(x => coinKey(x) === coinKey(p))) list.push(p); });
+return list;
+}
+function scoutFeedFind(addr) { return scoutFeedPools ? (scoutFeedPools.find(p => p.address === addr) || null) : null; }
+function scoutFeedGrowable() {
+return scoutFeed.mode !== '' && !scoutFeed.exhausted && scoutFeed.loaded < SCOUT_FEED_MAX && scoutFeed.target < SCOUT_FEED_MAX;
+}
+function scoutFeedLine() {
+if (!scoutFeed.loaded && !scoutFeed.loading && !scoutFeed.error) return '';
+let h = '<span class="pg-feed"><span class="muted">' + scoutFeed.loaded + ' pool' + (scoutFeed.loaded === 1 ? '' : 's') + ' loaded</span>';
+if (scoutFeed.loading) h += '<span class="muted pg-feed-loading">Loading more pools…</span>';
+else if (scoutFeed.exhausted) h += '<span class="pg-feed-end">End of available pools</span>';
+else if (!scoutFeedGrowable()) h += '<span class="pg-feed-end">Feed limit: ' + SCOUT_FEED_MAX + ' pools</span>';
+if (scoutFeed.error && !scoutFeed.loading) h += '<span class="pg-feed-note" role="status">' + escHtml(scoutFeed.error) + '</span>';
+return h + '</span>';
+}
+function scoutNextPage() {
+const st = pageState.scout;
+const pages = Math.max(1, Math.ceil(scoutRows().length / st.size));
+if (st.page < pages) { setPage('scout', st.page + 1); return; }
+if (scoutFeed.loading || !scoutFeedGrowable()) return;
+growScoutFeed(st.page + 1);
+}
+async function growScoutFeed(wantPage) {
+const gen = scoutFeed.gen;
+const limit = Math.min(SCOUT_FEED_MAX, Math.max(scoutFeed.loaded, scoutFeed.target) + SCOUT_FEED_BLOCK);
+scoutFeed.loading = true;
+scoutFeed.error = '';
+renderPager('scout', scoutRows().length);
+let data = null;
+try {
+const res = await fetch('/api/scout?limit=' + limit);
+data = await res.json();
+// Never mix a SAMPLE fallback into a LIVE list (or shrink the list): treat it as a failed load.
+if (!res.ok || !data || !Array.isArray(data.pools) || data.mode !== scoutFeed.mode || data.pools.length < scoutFeed.loaded) data = null;
+} catch (err) {
+data = null;
+}
+if (gen !== scoutFeed.gen) return; // a Refresh replaced the feed meanwhile
+scoutFeed.loading = false;
+if (!data) {
+scoutFeed.error = 'Could not load more pools — try again.';
+renderPager('scout', scoutRows().length);
+return;
+}
+scoutFeedPools = data.pools;
+scoutFeed.loaded = data.pools.length;
+scoutFeed.target = Number(data.feed_target) || limit;
+scoutFeed.exhausted = !!data.exhausted;
+const pages = Math.max(1, Math.ceil(scoutRows().length / pageState.scout.size));
+pageState.scout.page = Math.min(wantPage, pages);
+renderScoutTable();
+updateHeroStats({ mode: data.mode, pools: data.pools });
+const status = document.getElementById('scout-status');
+if (status) status.textContent = (data.mode === 'live' ? 'Live from CoinGecko' : 'SAMPLE data') + ' · ' + data.pools.length + ' pools · updated ' + fmtStamp();
+}
 
 function coinKey(p) { return (p && (p.token_address || p.address)) || ''; }
 function loadPersisted() {
@@ -1714,7 +1789,7 @@ function poolIsImported(p) { return !!p.imported || importedPools.some(x => coin
 function isLiked(p) { return likedKeys.has(coinKey(p)); }
 function findPoolByAddress(addr) {
 const fromPack = (typeof lastSummaryPack !== 'undefined' && lastSummaryPack) ? (lastSummaryPack.coins || []).find(c => c.address === addr) : null;
-return scoutData.find(p => p.address === addr) || (trendsExtraPools.get(addr) || null) || importedPools.find(p => p.address === addr) || fromPack || null;
+return scoutData.find(p => p.address === addr) || (trendsExtraPools.get(addr) || null) || importedPools.find(p => p.address === addr) || fromPack || scoutFeedFind(addr) || null;
 }
 function refreshAllLists() {
 renderScoutTable();
@@ -1941,18 +2016,24 @@ rerenderPaged(key);
 function renderPager(key, total) {
 const el = document.getElementById(key + '-pager');
 if (!el) return;
-if (!total) { el.innerHTML = ''; return; }
+const isScout = key === 'scout';
+if (isScout) el.setAttribute('aria-busy', scoutFeed.loading ? 'true' : 'false');
+if (!total) { el.innerHTML = isScout ? scoutFeedLine() : ''; return; }
 const st = pageState[key];
 const pages = Math.max(1, Math.ceil(total / st.size));
 const nums = [];
 for (let i = 1; i <= pages; i++) { if (i === 1 || i === pages || Math.abs(i - st.page) <= 1) nums.push(i); else if (nums[nums.length - 1] !== '…') nums.push('…'); }
 const btn = (label, page, on, dis) => '<button type="button" class="pg-btn' + (on ? ' on' : '') + '"' + (dis ? ' disabled' : '') + ' onclick="setPage(' + "'" + key + "'" + ',' + page + ')"' + (on ? ' aria-current="page"' : '') + '>' + label + '</button>';
-const pageBtns = btn('‹', st.page - 1, false, st.page <= 1) + nums.map(n => n === '…' ? '<span class="muted">…</span>' : btn(String(n), n, n === st.page, false)).join('') + btn('›', st.page + 1, false, st.page >= pages);
+// v5: on Scout, Next past the last loaded page grows the feed (disabled while loading).
+const scoutNextDis = isScout && (scoutFeed.loading || (st.page >= pages && !scoutFeedGrowable()));
+const nextBtn = isScout ? '<button type="button" class="pg-btn"' + (scoutNextDis ? ' disabled' : '') + ' onclick="scoutNextPage()" aria-label="Next page">›</button>' : btn('›', st.page + 1, false, st.page >= pages);
+const pageBtns = btn('‹', st.page - 1, false, st.page <= 1) + nums.map(n => n === '…' ? '<span class="muted">…</span>' : btn(String(n), n, n === st.page, false)).join('') + nextBtn;
 const isPreset = PAGE_SIZE_PRESETS.indexOf(st.size) >= 0;
 const sizeBtns = PAGE_SIZE_PRESETS.map(n => '<button type="button" class="pg-btn' + (n === st.size ? ' on' : '') + '" onclick="setPageSize(' + "'" + key + "'" + ',' + n + ')">' + n + '</button>').join('');
 const from = (st.page - 1) * st.size + 1, to = Math.min(total, st.page * st.size);
 el.innerHTML = '<div class="pg-pages" role="navigation" aria-label="Pages">' + pageBtns + '</div>' +
 '<span class="muted">Showing ' + from + '–' + to + ' of ' + total + '</span>' +
+(isScout ? scoutFeedLine() : '') +
 '<div class="pg-size"><span class="muted">Per page</span>' + sizeBtns + '<input type="number" min="1" max="500" inputmode="numeric" placeholder="Custom" aria-label="Custom coins per page" value="' + (isPreset ? '' : st.size) + '" onchange="setPageSize(' + "'" + key + "'" + ', this.value)"></div>';
 }
 
@@ -1972,7 +2053,7 @@ if (n === null) return '<span class="muted">n/a</span>';
 return '<span class="' + (n > 0 ? 'chg-up' : (n < 0 ? 'chg-down' : 'muted')) + '">' + (n > 0 ? '+' : '') + n.toFixed(2) + '%</span>';
 }
 function scoutRows() {
-let rows = applyCoinView(scoutData, sourceFilter.scout);
+let rows = applyCoinView(scoutViewPools(), sourceFilter.scout);
 if (scoutSearchQuery) {
 rows = rows.filter(p => (p.name || '').toLowerCase().includes(scoutSearchQuery) || (p.token_symbol || '').toLowerCase().includes(scoutSearchQuery) || (p.token_name || '').toLowerCase().includes(scoutSearchQuery));
 }
@@ -1983,7 +2064,7 @@ function renderScoutTable() {
 const body = document.getElementById('scout-body');
 if (!body) return;
 body.innerHTML = '';
-if (scoutData.length === 0) {
+if (scoutViewPools().length === 0) {
 body.innerHTML = '<tr class="empty-row"><td colspan="10" class="empty-state"><span class="big-icon">🔍</span>No pools returned right now — try refreshing in a moment.</td></tr>';
 renderPager('scout', 0);
 return;
@@ -2027,12 +2108,16 @@ const status = document.getElementById('scout-status');
 const body = document.getElementById('scout-body');
 status.textContent = 'Loading…';
 body.innerHTML = renderSkeletonRows(5);
+scoutFeed.gen += 1; // drop any in-flight feed growth
+scoutFeed.loading = false;
 try {
 const res = await fetch('/api/scout');
 const data = await res.json();
 setSampleBanner(data.mode === 'sample');
 status.textContent = (data.mode === 'live' ? 'Live from CoinGecko' : 'SAMPLE data') + ' · ' + data.pools.length + ' pools · updated ' + fmtStamp();
 scoutData = data.pools;
+scoutFeedPools = null;
+Object.assign(scoutFeed, { loaded: data.pools.length, target: Number(data.feed_target) || SCOUT_FEED_BLOCK, exhausted: !!data.exhausted, error: '', mode: data.mode || '' });
 mergeImportedIntoScout();
 updateHeroStats(data);
 pageState.scout.page = 1;
@@ -2070,7 +2155,7 @@ requestAnimationFrame(tick);
 }
 
 function goToDiligence(address) {
-const pool = scoutData.find(p => p.address === address);
+const pool = scoutData.find(p => p.address === address) || scoutFeedFind(address);
 const target = (pool && pool.token_address) || address;
 document.getElementById('token-address').value = target;
 showTab('diligence');
@@ -2078,7 +2163,12 @@ loadDiligence();
 }
 
 function addToTrends(address) {
-const pool = scoutData.find(p => p.address === address);
+let pool = scoutData.find(p => p.address === address);
+if (!pool) {
+// v5: a pool from a grown Scout feed joins Trends as an extra pool
+pool = scoutFeedFind(address);
+if (pool && !trendsExtraPools.has(address)) trendsExtraPools.set(address, { address: pool.address, name: pool.name, liquidity_usd: pool.liquidity_usd });
+}
 const label = pool ? pool.name : address;
 if (trendsSelectedPools.has(address)) {
 showTab('trends');
@@ -3079,7 +3169,7 @@ function breakdownBars(pool) {
 }
 
 function openTokenDetailFromScout(poolAddress) {
-  const pool = scoutData.find(p => p.address === poolAddress);
+  const pool = scoutData.find(p => p.address === poolAddress) || scoutFeedFind(poolAddress);
   const target = (pool && pool.token_address) || poolAddress;
   openTokenDetail(target, 'scout');
 }
@@ -3388,7 +3478,8 @@ function renderAgentReport(d) {
 }
 function renderDetailScoutRisk(tokenAddress) {
   const card = document.getElementById('detail-scout-risk-card');
-  const matches = (scoutData || []).filter(p => p.token_address === tokenAddress);
+  let matches = (scoutData || []).filter(p => p.token_address === tokenAddress);
+  if (matches.length === 0 && scoutFeedPools) matches = scoutFeedPools.filter(p => p.token_address === tokenAddress);
   if (matches.length === 0) {
     card.style.display = 'none';
     card.innerHTML = '';
@@ -3849,7 +3940,10 @@ document.getElementById('filters-body').innerHTML = h;
 updateApplyCount();
 }
 function updateApplyCount() {
-const n = pickerPools().filter(p => poolMatchesFilters(p, filterDraft)).length;
+const pool = pickerPools();
+// v5: on the Scout tab, count pools loaded by feed growth too
+if (scoutFeedPools && activeTabName() === 'scout') scoutFeedPools.forEach(p => { if (!pool.some(x => x.address === p.address)) pool.push(p); });
+const n = pool.filter(p => poolMatchesFilters(p, filterDraft)).length;
 const b = document.getElementById('filters-apply');
 if (b) b.textContent = 'Apply Filter · ' + n + ' coin' + (n === 1 ? '' : 's');
 }
@@ -4663,15 +4757,52 @@ def _verify_ai_text(text: str, facts: dict) -> str | None:
     return None
 
 
+def _scout_limit(raw) -> int:
+    """v5: effective Scout feed size for ?limit=. Valid sizes are the blocks
+    50/100/150/200. Missing, empty, non-numeric, decimal, zero or negative
+    values fall back to 50; a value between blocks rounds UP to the next
+    block; anything above 200 clamps to 200."""
+    text = str(raw).strip() if raw is not None else ""
+    if not re.fullmatch(r"[0-9]+", text):
+        return FEED_TARGET_POOLS
+    if len(text) > 6:
+        return FEED_MAX_POOLS
+    n = int(text)
+    if n <= 0:
+        return FEED_TARGET_POOLS
+    if n >= FEED_MAX_POOLS:
+        return FEED_MAX_POOLS
+    return -(-n // FEED_BLOCK_SIZE) * FEED_BLOCK_SIZE
+
+
+def _scout_order(feed: list[dict]) -> list[dict]:
+    """v5: score-sort each block of 50 separately, in feed (merge) order.
+    For the default 50-pool feed this is exactly the old whole-list sort;
+    for a grown feed the first 50 rows stay identical to the limit=50
+    response, so pools the user already saw never reshuffle when the feed
+    grows - new blocks are appended after them."""
+    ordered: list[dict] = []
+    for start in range(0, len(feed), FEED_BLOCK_SIZE):
+        block = [dict(p) for p in feed[start:start + FEED_BLOCK_SIZE]]
+        block.sort(key=lambda p: p["score"], reverse=True)
+        ordered.extend(block)
+    return ordered
+
+
 @app.get("/api/scout")
-async def api_scout() -> JSONResponse:
+async def api_scout(limit: str = "") -> JSONResponse:
     # v3: the feed is 50 pools (several CoinGecko pages), so it is shared
     # with the Summary tab through one short-lived cache instead of being
     # re-fetched on every page load.
-    feed, mode = await _summary_feed()
-    scored = [dict(p) for p in feed]
-    scored.sort(key=lambda p: p["score"], reverse=True)
-    return JSONResponse({"mode": mode, "pools": scored, "feed_target": FEED_TARGET_POOLS})
+    # v5: ?limit= grows the Scout feed in blocks of 50 up to 200 pools.
+    effective = _scout_limit(limit)
+    feed, mode, exhausted = await _scout_feed(effective)
+    return JSONResponse({
+        "mode": mode,
+        "pools": _scout_order(feed),
+        "feed_target": effective,
+        "exhausted": bool(exhausted),
+    })
 
 
 @app.get("/api/diligence/{token_address}")
@@ -5970,6 +6101,10 @@ _SUMMARY_ADVICE_RE = re.compile(
     re.I,
 )
 _SUMMARY_FEED_CACHE: dict = {}
+# v5: raw CoinGecko pool pages (key, page) -> (monotonic_ts, rows), shared by
+# the Scout feed sizes so growing 50 -> 100 does not refetch block 1's pages.
+# At most 2 sources x 10 pages; entries live for _SUMMARY_FEED_TTL.
+_SCOUT_PAGE_CACHE: dict = {}
 _SUMMARY_OHLCV_CACHE: dict = {}
 _SUMMARY_STATS_CACHE: dict = {}
 _SUMMARY_TEXT_CACHE: dict = {}
@@ -6107,20 +6242,80 @@ def _summary_text(sections: dict) -> str:
     return f"Standouts: {sections['standouts']}\nTrends: {sections['trends']}\nWatch-outs: {sections['watch_outs']}"
 
 
+async def _scout_page_recorded(key: str, page: int) -> list[dict]:
+    """v5: fetch one CoinGecko pool page and remember it for _SCOUT_PAGE_CACHE.
+    Failures are never cached."""
+    rows = await _cg._pool_page(key, page)
+    _SCOUT_PAGE_CACHE[(key, page)] = (time.monotonic(), rows)
+    return rows
+
+
+async def _scout_page_cached(key: str, page: int) -> list[dict]:
+    """v5: page fetcher for grown Scout feeds - reuse a page fetched within
+    _SUMMARY_FEED_TTL (by any feed size) instead of asking CoinGecko again."""
+    hit = _SCOUT_PAGE_CACHE.get((key, page))
+    if hit and time.monotonic() - hit[0] < _SUMMARY_FEED_TTL:
+        return hit[1]
+    return await _scout_page_recorded(key, page)
+
+
 async def _summary_feed() -> tuple[list[dict], str]:
     now = time.monotonic()
     hit = _SUMMARY_FEED_CACHE.get("feed")
     if hit and now - hit[0] < _SUMMARY_FEED_TTL:
         return hit[1], hit[2]
+    exhausted = False
     try:
-        raw = await fetch_pools_live()
+        # v5: same fetch as before (always fresh from CoinGecko); the pages are
+        # also recorded so a grown Scout feed can reuse them.
+        raw, exhausted = await fetch_pools_feed_live(FEED_TARGET_POOLS, page_fetcher=_scout_page_recorded)
         mode = "live"
     except CoinGeckoError:
         raw = get_sample_pools()
         mode = "sample"
+        exhausted = len(raw) < FEED_TARGET_POOLS
     scored = [score_pool(pool) for pool in raw]
-    _SUMMARY_FEED_CACHE["feed"] = (now, scored, mode)
+    _SUMMARY_FEED_CACHE["feed"] = (now, scored, mode, exhausted)
     return scored, mode
+
+
+def _scout_cache_key(limit: int) -> str:
+    """v5: the default 50-pool feed keeps its original "feed" key (shared with
+    Summary/Trends); grown Scout feeds are keyed by their effective limit."""
+    return "feed" if limit <= FEED_TARGET_POOLS else f"feed:{limit}"
+
+
+async def _scout_feed(limit: int) -> tuple[list[dict], str, bool]:
+    """v5: the Scout feed for an effective limit (50/100/150/200) as
+    (scored pools in merge order, mode, exhausted).
+
+    limit=50 goes through _summary_feed() exactly as before. Larger limits are
+    cached per limit for _SUMMARY_FEED_TTL; a fresh cached feed of a LARGER
+    limit also answers a smaller one (its first `limit` pools are, by the
+    merge's prefix stability, that smaller feed). CoinGecko failures fall
+    back to the labelled SAMPLE set (all sample pools, exhausted) and are not
+    cached, so a retry reaches CoinGecko again. Pools are never invented: a
+    short feed is returned short."""
+    if limit <= FEED_TARGET_POOLS:
+        feed, mode = await _summary_feed()
+        hit = _SUMMARY_FEED_CACHE.get("feed")
+        if mode == "live" and hit and len(hit) > 3 and hit[1] is feed:
+            return feed, mode, bool(hit[3])
+        return feed, mode, len(feed) < FEED_TARGET_POOLS
+    now = time.monotonic()
+    for size in range(limit, FEED_MAX_POOLS + 1, FEED_BLOCK_SIZE):
+        hit = _SUMMARY_FEED_CACHE.get(_scout_cache_key(size))
+        if hit and len(hit) > 3 and now - hit[0] < _SUMMARY_FEED_TTL:
+            feed = hit[1][:limit]
+            return feed, hit[2], len(feed) < limit and bool(hit[3])
+    try:
+        raw, exhausted = await fetch_pools_feed_live(limit, page_fetcher=_scout_page_cached)
+    except CoinGeckoError:
+        sample = [score_pool(pool) for pool in get_sample_pools()]
+        return sample, "sample", len(sample) < limit
+    scored = [score_pool(pool) for pool in raw]
+    _SUMMARY_FEED_CACHE[_scout_cache_key(limit)] = (now, scored, "live", exhausted)
+    return scored, "live", exhausted
 
 
 async def _summary_candles(address: str, rng: str, mode: str, sem: asyncio.Semaphore, deadline: float) -> tuple[str, str, list[dict]]:
